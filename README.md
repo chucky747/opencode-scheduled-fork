@@ -7,8 +7,11 @@ does not patch `app.asar`.
 
 ## Features
 
-- **Scheduled** entry in the chat header, plus `Ctrl+Shift+S`, `/schedule`, and a
-  footer/titlebar item.
+- **Scheduled** in the chat header opens the manager even when the current chat
+  has no tasks. The `+` menu and `Ctrl+Shift+S` also open the manager.
+  **Open scheduled chats for this session** in the command palette opens the
+  only linked chat, shows a picker for several, or shows a short hint if none
+  are linked.
 - Docked side panel in the session's side region. A dialog is used only as a
   fallback when no session is open (Home or a draft).
 - Filters for All / Active / Paused / Done with search.
@@ -29,9 +32,12 @@ does not patch `app.asar`.
 - The task screen has one header bar with the task name, status, and **Run task**;
   **Open chat**, **Pause/Resume**, **Edit**, **Duplicate**, and **Delete** are in
   the overflow menu. A summary line shows the schedule and next run, and the
-  prompt is the app's own code block, wrapped and scrollable, with the block's
-  copy button. **Chat / Details / Runs** tabs show the conversation preview, the
-  task's schedule and target details, and the last output with recent runs.
+  prompt opens as rendered Markdown. The icon above it switches between the
+  rendered preview and the app's source block with its copy button. Drag the
+  lower grip to resize the scrollable preview, or focus the grip and use
+  Up/Down. **Details** opens first. **Runs** shows recent runs; select one to
+  see its output and, when the prompt and run time match a single conversation
+  turn, that turn's chat preview.
 - In the panel, the create and edit form has one header bar with a back button, a
   scrolling body, and a fixed footer with **Cancel** and **Create task** or
   **Save task**.
@@ -52,9 +58,9 @@ does not patch `app.asar`.
   buttons, menus, switches, text inputs, selects, loaders, code blocks, and
   Markdown, with `--v2-*` color tokens so light and dark themes apply. It uses
   underline tabs, no pills, 0.5px hairlines and the app's 440/530 text weights.
-- A read-only chat preview in the task screen's **Chat** tab, built from the
-  app's session message store and host Markdown renderer. **Open chat** opens the
-  full interactive chat.
+- **Open chat** in the task menu still opens the full interactive destination
+  chat. Older runs without a recorded destination or an unambiguous match
+  show no chat preview.
 
 ## Requirements
 
@@ -115,17 +121,18 @@ Plugins should list the plugin as active.
 ## Usage
 
 1. Open a chat.
-2. Click **Scheduled** in the chat header, press `Ctrl+Shift+S`, or run
-   `/schedule`.
+2. Click **Scheduled** in the chat header to open the manager. Use the `+` menu
+   or `Ctrl+Shift+S` for the same view, or `/schedule` to start creating a task.
+   For direct chat navigation, use **Open scheduled chats for this session**
+   in the command palette.
 3. Choose **New task**, enter a name and prompt, pick the target and model, and
    choose a schedule. **This session** sends the task to the chat you are in; it
    is preselected when the scope switch is on or when you run `/schedule` in a
    chat.
 4. Manage the task from the panel. **Run task** in the task screen header starts
    it immediately; **Open chat**, **Pause/Resume**, **Duplicate**, **Edit**, and
-   **Delete** are in the overflow menu. The **Chat**, **Details**, and **Runs**
-   tabs show the conversation preview, the schedule and target details, and past
-   runs.
+   **Delete** are in the overflow menu. **Details** opens first; **Runs** shows
+   the output and available conversation for the selected run.
 5. Turn on **This session** at the end of the filter strip to show only the tasks
    that belong to the current chat; it combines with the status filters and
    search.

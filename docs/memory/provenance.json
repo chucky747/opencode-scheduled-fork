@@ -1,0 +1,22 @@
+{
+  "notes": {
+    "scheduled-header-manager": {
+      "applied": "2026-11-23T06:51:46+00:00",
+      "note_sha256": "e69a86067f793d6b35c9bc5ae6c1fa2f9cd4e2bd370af1126a0e27e2fb5c9fc3",
+      "origin": "user-instruction",
+      "review": {
+        "basis": "user-instruction",
+        "recorded": "2026-11-23T06:51:46+00:00",
+        "reference": "Owner message 2026-11-23: scheduled button should always open scheduled"
+      },
+      "sources": {
+        "README.md": "c34771622c5f5c403c9cfe3d69391b53ae39937a756a4b96023606d9351e12a4",
+        "src/gui.tsx": "812d51af81e995758a38e292c2d3a71f0a7069ea36ffaa2c94a3c2f8a702cd0a",
+        "tests/gui_harness.test.mjs": "be0a66530ba94b71b04c6eaa8d48513a9b1d3e09dfe695f0a3f8e22c00f69d5e"
+      },
+      "updated": "2026-11-23",
+      "verified": "2026-11-23"
+    }
+  },
+  "version": 1
+}

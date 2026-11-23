@@ -2,7 +2,9 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import { Command, MenuItem, Panel, Plugin, Slot, Store } from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import type { AutomationInfo } from "@opencode/client/promise"
+import { belongsToSession, scheduledChatsFor, targetSessionID } from "./header"
 import { ScheduledRpc } from "./rpc"
+import { hasRunDestination, messagesForRun, type RunHistoryEntry as HistoryEntry } from "./run-chat"
 
 type DialogHandle = { close(): void }
 
@@ -14,7 +16,6 @@ type Row = AutomationInfo & {
   multiServer: boolean
 }
 
-type HistoryEntry = { run: number; at: number; outcome: string; output?: string }
 type StoredState = {
   seen: Record<string, number>
   history: Record<string, HistoryEntry[]>
@@ -112,6 +113,8 @@ const styleSheet = `
 .sched-code { border-radius: var(--radius-md, 6px); overflow: auto; }
 .sched-code, .sched-code * { margin-block: 0 !important; }
 .sched-code pre, .sched-code code { white-space: pre-wrap !important; overflow-wrap: anywhere !important; word-break: break-word; }
+.sched-prompt-resize:hover, .sched-prompt-resize:focus-visible { color: ${text}; background: ${hover}; }
+.sched-prompt-resize:focus-visible { outline: 2px solid ${focus}; outline-offset: -2px; }
 .sched-field { width: 100%; }
 `
 
@@ -208,6 +211,12 @@ function statusColor(row: Row) {
   return faint
 }
 
+// One muted line for the header picker: status and the task's last run.
+function chatStatusLine(row: Row) {
+  const last = row.lastRunAt ? `${dateTime(row.lastRunAt)} · ${relative(row.lastRunAt)}` : "Never run"
+  return `${statusLabel(row)} · Last run ${last}`
+}
+
 function cadence(row: Row) {
   const trigger = row.trigger
   if (trigger.type === "at") return `Once · ${dateTime(new Date(trigger.at).getTime())}`
@@ -237,8 +246,7 @@ function chatInfo(ctx: any, server: string, id: string): ChatInfo | undefined {
   return info ?? fetchedChats()[`${server}\0${id}`]
 }
 
-function chatTitle(ctx: any, server: string, id?: string) {
-  if (!id) return "this chat"
+function chatTitle(ctx: any, server: string, id: string) {
   return chatInfo(ctx, server, id)?.title || "Untitled chat"
 }
 
@@ -263,30 +271,42 @@ function fetchMissingChats(ctx: any, rows: Row[]) {
   }
 }
 
-function targetSessionID(row: Row) {
-  if (row.action.type !== "prompt") return row.sessionID
-  if (row.action.to?.session) return row.action.to.session
-  if (row.action.to?.subagent) {
-    const match = row.lastOutput?.match(/ses_[A-Za-z0-9]+/)
-    return match?.[0]
-  }
-  return row.sessionID
+function openTaskChat(ctx: any, row: Row) {
+  const id = targetSessionID(row)
+  if (!id) return false
+  ctx.tabs.open({ server: row.server, id }, { focus: true })
+  return true
 }
 
-function belongsToSession(row: Row, session: DockedSession) {
-  if (row.server !== session.server.id) return false
-  return targetSessionID(row) === session.id || row.sessionID === session.id
+function latestRun(row: Row): HistoryEntry | undefined {
+  if (!row.lastRunAt || row.runCount < 1) return undefined
+  return {
+    run: row.runCount,
+    at: row.lastRunAt,
+    outcome: row.lastOutcome ?? "unknown",
+    output: row.lastOutput,
+    sessionID: row.action.type === "prompt" ? targetSessionID(row) : undefined,
+    prompt: row.action.type === "prompt" ? row.action.prompt : undefined,
+  }
+}
+
+const inThisChat = "In this chat"
+
+function targetsChat(row: Row, session?: DockedSession) {
+  // The automation's own session is not necessarily where the prompt runs.
+  // A child target changes each run; its last child is only a preview.
+  return !!session && row.server === session.server.id &&
+    row.action.type === "prompt" && !row.action.to?.subagent &&
+    targetSessionID(row) === session.id
 }
 
 function destination(ctx: any, row: Row) {
   if (row.action.type !== "prompt") return "Code action"
   if (row.action.to?.subagent) return `New child each run (${row.action.to.subagent})`
-  const target = row.action.to?.session ?? row.sessionID
-  if (target && target === row.sessionID) {
-    if (isScheduledDirectory(row.directory)) return `Scheduled project · ${chatTitle(ctx, row.server, target)}`
-    return `This chat · ${chatTitle(ctx, row.server, target)}`
-  }
-  return `Chat · ${chatTitle(ctx, row.server, target)}`
+  const target = targetSessionID(row)
+  if (!target) return "No chat target"
+  const kind = target === row.sessionID && isScheduledDirectory(row.directory) ? "Scheduled project" : "Chat"
+  return `${kind} · ${chatTitle(ctx, row.server, target)}`
 }
 
 function listDestination(ctx: any, row: Row) {
@@ -380,16 +400,12 @@ function createMonitor(ctx: any) {
           state.seen[row.id] = row.lastRunAt ?? 0
           changed = true
         }
-        if (row.lastRunAt && row.runCount > 0) {
-          const entry: HistoryEntry = {
-            run: row.runCount,
-            at: row.lastRunAt,
-            outcome: row.lastOutcome ?? "fired",
-            output: row.lastOutput,
-          }
-          const list = history[row.id] ?? []
-          if (!list.some((item) => item.run === entry.run)) {
-            history[row.id] = [entry, ...list].slice(0, 20)
+        const entry = latestRun(row)
+        if (entry) {
+          const list = history[row.key] ?? (row.multiServer ? [] : history[row.id] ?? [])
+          const previousRun = list.find((item) => item.run === entry.run)
+          if (!previousRun || previousRun.at !== entry.at) {
+            history[row.key] = [entry, ...list.filter(item => item.run !== entry.run)].slice(0, 20)
             changed = true
             if (previous !== undefined) newRuns.push({ row, entry })
           }
@@ -510,7 +526,10 @@ function createMonitor(ctx: any) {
     setRunning(runningRows().length > 0)
   }
 
-  const history = (id: string) => readState(ctx).history[id] ?? []
+  const history = (row: Row) => {
+    const records = readState(ctx).history
+    return records[row.key] ?? (row.multiServer ? [] : records[row.id] ?? [])
+  }
   const seenAt = (id: string) => readState(ctx).seen[id] ?? 0
 
   onMount(() => {
@@ -703,9 +722,9 @@ function ErrorNotice(props: { ctx: any; children: any }) {
   )
 }
 
-function RowButton(props: { ctx: any; row: Row; selected: boolean; unread: boolean; onClick: () => void }) {
+function RowButton(props: { ctx: any; row: Row; session?: DockedSession; selected: boolean; unread: boolean; onClick: () => void }) {
   const subtitle = () => {
-    const parts = [cadence(props.row), listDestination(props.ctx, props.row)]
+    const parts = [cadence(props.row), targetsChat(props.row, props.session) ? inThisChat : listDestination(props.ctx, props.row)]
     if (props.row.multiServer) parts.unshift(props.row.serverLabel)
     return parts.join(" · ")
   }
@@ -774,13 +793,12 @@ function toChatEntries(messages: any[]): ChatEntry[] {
   return entries
 }
 
-function SessionChat(props: { ctx: any; messages: any[]; loading: boolean; running: boolean; error?: string; fill?: boolean }) {
+function SessionChat(props: { ctx: any; messages: any[]; loading: boolean; error?: string }) {
   const entries = createMemo(() => toChatEntries(props.messages))
   let box: HTMLDivElement | undefined
 
   createEffect(() => {
     props.messages
-    props.running
     if (!box) return
     const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48
     if (nearBottom) box.scrollTop = box.scrollHeight
@@ -795,8 +813,7 @@ function SessionChat(props: { ctx: any; messages: any[]; loading: boolean; runni
         display: "flex",
         "flex-direction": "column",
         gap: "14px",
-        "min-height": props.fill ? "0" : "80px",
-        ...(props.fill ? { flex: 1 } : { "max-height": "420px" }),
+        "min-height": "80px",
         "overflow-y": "auto",
         padding: "2px",
         "font-size": "13px",
@@ -812,7 +829,7 @@ function SessionChat(props: { ctx: any; messages: any[]; loading: boolean; runni
         </div>
       </Show>
       <Show when={!props.loading && !props.error && entries().length === 0}>
-        <EmptyState title="No messages yet" description="Messages appear here when the task runs." />
+        <EmptyState title="No matching messages" description="No unambiguous conversation was found for this run." />
       </Show>
       <For each={entries()}>
         {(entry) => (
@@ -845,20 +862,6 @@ function SessionChat(props: { ctx: any; messages: any[]; loading: boolean; runni
           </Show>
         )}
       </For>
-      <Show when={props.running && (entries().length === 0 || entries()[entries().length - 1]?.kind === "user")}>
-        <div
-          style={{
-            display: "inline-flex",
-            "align-items": "center",
-            gap: "7px",
-            color: faint,
-            "font-size": "var(--font-size-small, 13px)",
-          }}
-        >
-          <props.ctx.ui.Loader size="small" />
-          Working…
-        </div>
-      </Show>
     </div>
   )
 }
@@ -867,6 +870,7 @@ function Detail(props: {
   ctx: any
   monitor: Monitor
   row: Row
+  session?: DockedSession
   dialog?: DialogHandle
   onBack?: () => void
   onEdit: () => void
@@ -874,20 +878,22 @@ function Detail(props: {
 }) {
   const [busy, setBusy] = createSignal(false)
   const [runRequestedAt, setRunRequestedAt] = createSignal(0)
-  const [chatLoading, setChatLoading] = createSignal(true)
-  const [chatError, setChatError] = createSignal<string | undefined>()
-  const [tab, setTab] = createSignal(targetSessionID(props.row) ? "chat" : "details")
-  const chatMessages = () => {
-    const sessionID = target()
-    const server = props.ctx.servers.get(props.row.server)
-    if (!sessionID || !server) return []
-    try {
-      return server.data?.session?.message?.list?.(sessionID) ?? []
-    } catch {
-      return []
-    }
-  }
-  const history = () => props.monitor.history(props.row.id).slice(0, 8)
+  const [tab, setTab] = createSignal("details")
+  const [selectedRun, setSelectedRun] = createSignal<number>()
+  createEffect(() => {
+    // A retained detail view may point to another task in the dialog.
+    props.row.key
+    setTab("details")
+    setSelectedRun(undefined)
+  })
+  const history = createMemo(() => {
+    const latest = latestRun(props.row)
+    const stored = props.monitor.history(props.row)
+    if (!latest) return stored.slice(0, 8)
+    const recorded = stored.find(entry => entry.run === latest.run && entry.at === latest.at)
+    return [recorded ?? latest, ...stored.filter(entry => entry.run !== latest.run)].slice(0, 8)
+  })
+  const activeRun = () => history().find(entry => entry.run === selectedRun()) ?? history()[0]
   const target = () => targetSessionID(props.row)
 
   const modelLabel = () => {
@@ -924,20 +930,16 @@ function Detail(props: {
   const summary = () => {
     const parts = [cadence(props.row), props.row.tz]
     if (props.row.status === "active" && props.row.nextDueAt) parts.push(`Next ${relative(props.row.nextDueAt)}`)
+    if (targetsChat(props.row, props.session)) parts.push(inThisChat)
     if (props.row.multiServer) parts.push(props.row.serverLabel)
     return parts.join(" · ")
   }
 
   const hasChat = () => !!target()
-  const tabs = (): Tab[] => [
-    ...(hasChat() ? [{ id: "chat", label: "Chat" }] : []),
+  const tabs: Tab[] = [
     { id: "details", label: "Details" },
     { id: "runs", label: "Runs" },
   ]
-
-  createEffect(() => {
-    if (!hasChat() && tab() === "chat") setTab("details")
-  })
 
   const toggle = () =>
     run(async () => {
@@ -1027,33 +1029,19 @@ function Detail(props: {
     })
   }
 
-  createEffect(() => {
-    const sessionID = target()
-    const server = props.ctx.servers.get(props.row.server)
-    if (!sessionID || !server) {
-      setChatLoading(false)
-      return
-    }
-    setChatLoading(true)
-    setChatError(undefined)
-    void server.data.session.message
-      .sync(sessionID)
-      .catch((error: unknown) => setChatError(errorMessage(error)))
-      .finally(() => setChatLoading(false))
-  })
-
   const openChat = () => {
-    const id = target()
-    if (!id) {
+    if (!openTaskChat(props.ctx, props.row)) {
       props.ctx.toast.show({ variant: "error", title: "No chat to open", description: "This run has not created a chat yet." })
       return
     }
     props.dialog?.close()
-    props.ctx.tabs.open({ server: props.row.server, id }, { focus: true })
   }
 
   const detailsPane = () => (
     <>
+      <Show when={props.row.action.type === "prompt"}>
+        <PromptPreview ctx={props.ctx} prompt={props.row.action.type === "prompt" ? props.row.action.prompt : ""} />
+      </Show>
       <KeyValueRow label="Next run">
         {props.row.nextDueAt ? `${dateTime(props.row.nextDueAt)} · ${relative(props.row.nextDueAt)}` : "—"}
       </KeyValueRow>
@@ -1083,41 +1071,35 @@ function Detail(props: {
 
   const runsPane = () => (
     <Show
-      when={props.row.lastOutput || history().length > 0}
+      when={history().length > 0}
       fallback={<EmptyState title="No runs yet" description="Runs appear here after the task fires." />}
     >
       <div style={{ display: "flex", "flex-direction": "column", gap: "16px", "min-width": 0 }}>
-        <Show when={props.row.lastOutput}>
-          <div style={{ display: "flex", "flex-direction": "column", gap: "8px", "min-width": 0 }}>
-            <div style={{ color: text, "font-size": "13px", "font-weight": 530, "letter-spacing": "-0.04px" }}>
-              Last output
-            </div>
-            <div class="sched-code" style={{ "max-height": "180px" }}>
-              <props.ctx.ui.Code content={props.row.lastOutput ?? ""} language="text" />
-            </div>
-          </div>
-        </Show>
-        <Show when={history().length > 0}>
-          <div style={{ display: "flex", "flex-direction": "column", gap: "8px", "min-width": 0 }}>
-            <div style={{ color: text, "font-size": "13px", "font-weight": 530, "letter-spacing": "-0.04px" }}>
-              Recent runs
-            </div>
-            <div style={{ display: "flex", "flex-direction": "column", "min-width": 0 }}>
-              <For each={history()}>
-                {(entry) => (
-                  <div style={{ display: "flex", "align-items": "baseline", gap: "12px", padding: "6px 0", "font-size": "11px", "font-weight": 440, "line-height": "16px", color: muted, "min-width": 0 }}>
-                    <span style={{ color: faint, "flex-shrink": 0, "white-space": "nowrap" }}>{dateTime(entry.at)}</span>
-                    <span style={{ color: entry.outcome === "failed" ? danger : text, "flex-shrink": 0, "white-space": "nowrap" }}>
-                      {outcomeLabel(entry.outcome)}
-                    </span>
-                    <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap", "min-width": 0 }}>
-                      {entry.output || "—"}
-                    </span>
-                  </div>
-                )}
-              </For>
-            </div>
-          </div>
+        <div aria-label="Recent runs" style={{ display: "flex", "flex-direction": "column", gap: "4px", "min-width": 0 }}>
+          <For each={history()}>
+            {entry => (
+              <props.ctx.ui.Button
+                size="small"
+                variant={activeRun()?.run === entry.run ? "neutral" : "ghost-muted"}
+                onClick={() => setSelectedRun(entry.run)}
+              >
+                Run {entry.run} · {dateTime(entry.at)} · {outcomeLabel(entry.outcome)}
+              </props.ctx.ui.Button>
+            )}
+          </For>
+        </div>
+        <Show when={activeRun()} keyed>
+          {entry => (
+            <section aria-label={`Run ${entry.run} conversation`} style={{ "min-width": 0 }}>
+              <div style={{ color: text, "font-size": "13px", "font-weight": 530 }}>Run {entry.run} conversation</div>
+              <Show when={entry.output}>
+                <div class="sched-code" style={{ "max-height": "180px", "margin-top": "8px" }}>
+                  <props.ctx.ui.Code content={entry.output!} language="text" />
+                </div>
+              </Show>
+              <RunChat ctx={props.ctx} serverID={props.row.server} entry={entry} history={history()} />
+            </section>
+          )}
         </Show>
       </div>
     </Show>
@@ -1212,38 +1194,141 @@ function Detail(props: {
         {summary()}
       </div>
 
-      <Show when={props.row.action.type === "prompt"}>
-        <div style={{ padding: "0 12px 12px", "min-width": 0 }}>
-          <div class="sched-code" style={{ "max-height": "160px" }}>
-            <props.ctx.ui.Code content={props.row.action.type === "prompt" ? props.row.action.prompt : ""} language="text" />
-          </div>
+      <TabStrip tabs={tabs} active={tab()} onChange={setTab} />
+      <div style={{ display: "flex", "flex-direction": "column", flex: 1, "min-height": 0, "overflow-y": "auto", padding: "12px" }}>
+        <div hidden={tab() !== "details"}>
+          <Show when={props.row.key} keyed>
+            {(_key: string) => detailsPane()}
+          </Show>
         </div>
-      </Show>
-
-      <TabStrip tabs={tabs()} active={tab()} onChange={setTab} />
-
-      <Show
-        when={tab() === "chat"}
-        fallback={
-          <div style={{ display: "flex", "flex-direction": "column", flex: 1, "min-height": 0, "overflow-y": "auto", padding: "12px" }}>
-            <Show when={tab() === "details"} fallback={runsPane()}>
-              {detailsPane()}
-            </Show>
-          </div>
-        }
-      >
-        <div style={{ display: "flex", "flex-direction": "column", flex: 1, "min-height": 0, padding: "12px" }}>
-          <SessionChat
-            ctx={props.ctx}
-            messages={chatMessages()}
-            loading={chatLoading()}
-            running={running()}
-            error={chatError()}
-            fill
-          />
-        </div>
-      </Show>
+        <Show when={tab() === "runs"}>
+          {runsPane()}
+        </Show>
+      </div>
     </div>
+  )
+}
+
+function PromptPreview(props: { ctx: any; prompt: string }) {
+  const [rendered, setRendered] = createSignal(true)
+  const [height, setHeight] = createSignal(460)
+  let content!: HTMLDivElement
+  let drag: { id: number; y: number; height: number } | undefined
+  const [viewportHeight, setViewportHeight] = createSignal(900)
+  onMount(() => {
+    const view = content.ownerDocument.defaultView
+    if (!view) return
+    const update = () => setViewportHeight(view.innerHeight)
+    update()
+    view.addEventListener("resize", update)
+    onCleanup(() => view.removeEventListener("resize", update))
+  })
+  const heightLimit = () => Math.min(960, Math.floor(viewportHeight() * 0.85))
+  const minHeight = () => Math.min(120, heightLimit())
+  const resize = (next: number) => {
+    setHeight(Math.max(minHeight(), Math.min(heightLimit(), Math.round(next))))
+  }
+  const visibleHeight = () => Math.min(heightLimit(), height())
+  const actualHeight = () => content.getBoundingClientRect().height || visibleHeight()
+
+  return (
+    <section aria-label="Scheduled prompt" style={{ "padding-bottom": "12px", "min-width": 0 }}>
+      <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between", color: muted, "font-size": "11px", "padding-bottom": "4px" }}>
+        <span>Prompt</span>
+        <props.ctx.ui.IconButton
+          icon={rendered() ? "outline-code-brackets" : "file-document"}
+          label={rendered() ? "Show prompt source" : "Render prompt as Markdown"}
+          size="small"
+          onClick={() => {
+            setRendered(!rendered())
+            content.scrollTop = 0
+          }}
+        />
+      </div>
+      <div
+        ref={content}
+        role="region"
+        aria-label={rendered() ? "Rendered prompt" : "Prompt source"}
+        tabIndex={0}
+        style={{
+          height: `${height()}px`, "max-height": "min(960px, 85dvh)", "box-sizing": "border-box",
+          overflow: "auto", "overflow-wrap": "anywhere", "min-width": 0,
+          border: `0.5px solid ${border}`, "border-radius": "6px 6px 0 0",
+        }}
+      >
+        <Show when={rendered()} fallback={<div class="sched-code"><props.ctx.ui.Code content={props.prompt} language="text" /></div>}>
+          <div style={{ padding: "8px 12px" }}><props.ctx.ui.Markdown text={props.prompt} /></div>
+        </Show>
+      </div>
+      <div
+        class="sched-prompt-resize"
+        role="separator"
+        aria-label="Resize scheduled prompt"
+        aria-orientation="horizontal"
+        aria-valuemin={minHeight()}
+        aria-valuemax={heightLimit()}
+        aria-valuenow={visibleHeight()}
+        tabIndex={0}
+        style={{ height: "12px", display: "grid", "place-items": "center", color: faint, cursor: "row-resize", "touch-action": "none", "user-select": "none" }}
+        onPointerDown={event => {
+          if (event.button !== 0 || drag) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          drag = { id: event.pointerId, y: event.clientY, height: actualHeight() }
+          event.preventDefault()
+        }}
+        onPointerMove={event => {
+          if (drag?.id === event.pointerId) resize(drag.height + event.clientY - drag.y)
+        }}
+        onLostPointerCapture={() => { drag = undefined }}
+        onKeyDown={event => {
+          const step = event.shiftKey ? 64 : 16
+          if (event.key === "ArrowDown") resize(actualHeight() + step)
+          else if (event.key === "ArrowUp") resize(actualHeight() - step)
+          else if (event.key === "Home") resize(120)
+          else if (event.key === "End") resize(heightLimit())
+          else return
+          event.preventDefault()
+        }}
+      >
+        <span aria-hidden="true" style={{ width: "24px", height: "2px", background: "currentColor", "border-radius": "2px" }} />
+      </div>
+    </section>
+  )
+}
+
+function RunChat(props: { ctx: any; serverID: string; entry: HistoryEntry; history: HistoryEntry[] }) {
+  const [loading, setLoading] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  const messageStore = () => props.ctx.servers.get(props.serverID)?.data?.session?.message
+  const sessionID = () => props.entry.sessionID
+  const eligible = () => hasRunDestination(props.entry)
+  createEffect(() => {
+    const id = sessionID()
+    const store = messageStore()
+    setError(undefined)
+    setLoading(false)
+    if (!eligible() || !id) return
+    if (!store) { setError("The run’s destination is unavailable."); return }
+    let current = true
+    onCleanup(() => { current = false })
+    setLoading(true)
+    void Promise.resolve().then(() => store.sync(id))
+      .catch((cause: unknown) => { if (current) setError(errorMessage(cause)) })
+      .finally(() => { if (current) setLoading(false) })
+  })
+  const messages = () => {
+    const id = sessionID()
+    if (!eligible() || !id || loading() || error()) return []
+    try {
+      return messagesForRun(messageStore()?.list(id) ?? [], props.entry, props.history)
+    } catch {
+      return []
+    }
+  }
+  return (
+    <Show when={eligible()} fallback={<p style={{ color: muted, "font-size": "13px" }}>No conversation recorded for this run.</p>}>
+      <SessionChat ctx={props.ctx} messages={messages()} loading={loading()} error={error()} />
+    </Show>
   )
 }
 
@@ -2130,6 +2215,7 @@ function ScheduledPanel(props: {
                         <RowButton
                           ctx={props.ctx}
                           row={row}
+                          session={docked()}
                           selected={false}
                           unread={!!row.lastRunAt && row.lastRunAt > props.monitor.seenAt(row.id)}
                           onClick={() => setSelected(row.key)}
@@ -2186,6 +2272,7 @@ function ScheduledPanel(props: {
               ctx={props.ctx}
               monitor={props.monitor}
               row={row()}
+              session={docked()}
               onBack={() => setSelected(undefined)}
               onEdit={() => startCreate(row())}
               onDuplicate={() => startCreate(undefined, row())}
@@ -2466,7 +2553,10 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     ))
   }
 
-  const open = (initial?: { mode?: "list" | "create"; prompt?: string; session?: any }) => {
+  const open = (
+    initial?: { mode?: "list" | "create"; prompt?: string; session?: any },
+    session: Parameters<typeof ctx.layout.open>[1] | undefined = ctx.sessions.current(),
+  ) => {
     if (initial?.mode === "create") {
       setCreateRequest((current) => ({
         nonce: current.nonce + 1,
@@ -2475,13 +2565,50 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
         consumed: false,
       }))
     }
-    const session = ctx.sessions.current()
     if (session) {
-      ctx.layout.open(panelKey, session, { background: true })
+      // An explicit manager launch should reveal the panel even on a narrow
+      // screen. Preserve the composer view when launching the create flow.
+      ctx.layout.open(panelKey, session, initial?.mode === "create" ? { background: true } : undefined)
       return
     }
     setCreateRequest((current) => ({ ...current, consumed: true }))
     openDialog(initial)
+  }
+
+  // Keep direct chat navigation in the palette, independent of the manager.
+  const openScheduledChats = async (session: DockedSession) => {
+    if (monitor.loading() && monitor.rows().length === 0) await monitor.refresh()
+    const chats = scheduledChatsFor(monitor.rows(), session)
+    if (chats.length === 0) {
+      ctx.toast.show({
+        title: "No scheduled chats for this session",
+        description: "Tasks that run in this chat show here. Manage every task from the + menu or the command palette.",
+      })
+      return
+    }
+    let row = chats[0]
+    if (chats.length > 1) {
+      const picked = await ctx.dialogs.select<string>({
+        title: "Scheduled chats",
+        placeholder: "Search scheduled chats",
+        options: chats.map((item) => ({
+          title: item.name,
+          value: item.key,
+          description: chatStatusLine(item),
+        })),
+      })
+      if (!picked) return
+      row = chats.find((item) => item.key === picked) ?? chats[0]
+    }
+    if (!openTaskChat(ctx, row)) {
+      ctx.toast.show({
+        variant: "error",
+        title: "No chat to open",
+        description: "This task has not created its chat yet.",
+      })
+      return
+    }
+    monitor.markSeen([row.key])
   }
 
   const panelTab: any = { id: "main", title: "Scheduled", closable: "compact" }
@@ -2515,13 +2642,22 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       icon: "status",
       keybind: `${ctx.id}.open`,
       opened,
-      run: () => {
-        const current = ctx.sessions.current()
-        if (current) ctx.layout.open(panelKey, current)
-        else open()
-      },
+      run: () => open(),
     }
   })
+
+  ctx.add(Command, (): any => ({
+    id: "chats",
+    title: "Open scheduled chats for this session",
+    description: "Go to a scheduled task’s chat without opening the manager",
+    keywords: "automation scheduled chat picker",
+    group: "Scheduled",
+    section: "session",
+    run: () => {
+      const session = ctx.sessions.current()
+      if (session) return openScheduledChats(session)
+    },
+  }))
 
   ctx.add(Command, (): any => ({
     id: "open",
@@ -2552,12 +2688,12 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   ctx.add(Slot, {
     at: "session.header",
     order: 20,
-    render: () => (
+    render: (input) => (
       <ctx.ui.Button
         size="small"
         variant="ghost-muted"
         icon={monitor.running() ? undefined : "status"}
-        onClick={() => open()}
+        onClick={() => open(undefined, input.session)}
       >
         <Show when={monitor.running()}>
           <ctx.ui.Loader size="small" />
