@@ -5,6 +5,7 @@ import type { AutomationInfo } from "@opencode/client/promise"
 import { belongsToSession, scheduledChatsFor, targetSessionID } from "./header"
 import { ScheduledRpc } from "./rpc"
 import { hasRunDestination, messagesForRun, type RunHistoryEntry as HistoryEntry } from "./run-chat"
+import { nodeBlockedReason, useSwarm } from "./swarm-contract"
 
 type DialogHandle = { close(): void }
 
@@ -1409,6 +1410,27 @@ function ScheduledForm(props: {
     return servers.find((server: any) => server.local) ?? servers[0]
   }
 
+  // Optional Swarm: "new session" can be placed on another node, in a project chosen on that node.
+  const swarm = useSwarm(props.ctx)
+  const [nodeID, setNodeID] = createSignal("")
+  const [nodeDir, setNodeDir] = createSignal("")
+  const remoteNode = () => {
+    const active = swarm()
+    const id = nodeID()
+    if (!active || !id || seed() || id === scheduledServer()?.id) return undefined
+    return active.node(id)
+  }
+  const newServer = () => (remoteNode() ? props.ctx.servers.get(remoteNode()!.id) : scheduledServer())
+  const newDirectory = () => (remoteNode() ? nodeDir() : getScheduledDirectory())
+  const nodeBlocked = () => (targetMode() === "new" ? nodeBlockedReason(remoteNode()) : undefined)
+  const chooseNode = (id: string) => {
+    setNodeID(id)
+    setNodeDir(swarm()?.node(id)?.defaultProject ?? "")
+    setError(undefined)
+    setModels([])
+    if (targetMode() === "new") void loadModels()
+  }
+
   const [name, setName] = createSignal(
     props.clone ? `${props.clone.name} copy` : props.row?.name ?? "",
   )
@@ -1474,9 +1496,10 @@ function ScheduledForm(props: {
   )
 
   async function loadModels() {
-    const server = scheduledServer()
+    const server = newServer()
     if (!server) return
-    const directory = getScheduledDirectory()
+    const remote = !!remoteNode()
+    const directory = newDirectory()
     try {
       const result = await server.client.model.list({
         ...(directory ? { location: { directory } } : {}),
@@ -1493,7 +1516,9 @@ function ScheduledForm(props: {
             providerID: model.providerID,
           }
         })
-      if (templateModel) {
+      // Another node may not have this chat's model; only offer what that node lists.
+      if (server !== newServer()) return
+      if (templateModel && !remote) {
         const value = `${templateModel.providerID}/${templateModel.id}`
         if (!options.some((option) => option.value === value)) {
           options.unshift({
@@ -1588,8 +1613,20 @@ function ScheduledForm(props: {
       return
     }
 
+    if (wantsNewSession && remoteNode()) {
+      const blocked = nodeBlocked()
+      if (blocked) {
+        setError(blocked)
+        return
+      }
+      if (!nodeDir()) {
+        setError(`Choose a project on ${remoteNode()!.name}.`)
+        return
+      }
+    }
+
     const selfKey = props.row ? `${props.row.server}\0${props.row.id}` : undefined
-    const targetServerID = wantsNewSession ? scheduledServer()?.id : active?.server?.id
+    const targetServerID = wantsNewSession ? newServer()?.id : active?.server?.id
     const siblings = props.monitor.rows().filter((row) => row.key !== selfKey && row.server === targetServerID)
     const nameTaken = siblings.find(
       (row) => row.name.trim().toLowerCase() === desiredName.toLowerCase(),
@@ -1638,13 +1675,15 @@ function ScheduledForm(props: {
       let sessionID: string
 
       if (wantsNewSession) {
-        server = scheduledServer()
-        if (!server) throw new Error("The local OpenCode server is not connected.")
-        const directory = getScheduledDirectory()
+        const remote = remoteNode()
+        server = newServer()
+        if (!server) throw new Error(remote ? `${remote.name} is not connected.` : "The local OpenCode server is not connected.")
+        const directory = newDirectory()
         if (!directory) {
-          throw new Error("Set the Scheduled project directory in the plugin options.")
+          throw new Error(remote ? `Choose a project on ${remote.name}.` : "Set the Scheduled project directory in the plugin options.")
         }
-        const inheritedModel = templateInfo()?.model
+        // On another node the local chat's model may not exist: use the node's listed choice or its default.
+        const inheritedModel = remote ? undefined : templateInfo()?.model
         const selected = models().find((option) => option.value === modelKey())
         const chosenModel = selected
           ? selected.value === (inheritedModel ? `${inheritedModel.providerID}/${inheritedModel.id}` : "")
@@ -1660,7 +1699,9 @@ function ScheduledForm(props: {
         sessionID = session.id
         action.to = { session: session.id }
 
-        try {
+        // A remote node's project keeps its own name; only the local Scheduled project is named "Scheduled".
+        if (remote) swarm()?.track(server.id, session.id, desiredName)
+        else try {
           const projects = await server.client.project.list()
           const project = projects.find((item: any) => item.id === session.projectID)
           if (project && project.name !== "Scheduled") {
@@ -1728,7 +1769,11 @@ function ScheduledForm(props: {
       props.ctx.toast.show({
         variant: "success",
         title: props.row ? "Scheduled task updated" : "Scheduled task created",
-        description: wantsNewSession ? `${created.name} · new session in Scheduled` : created.name,
+        description: wantsNewSession
+          ? remoteNode()
+            ? `${created.name} · new session on ${remoteNode()!.name}`
+            : `${created.name} · new session in Scheduled`
+          : created.name,
       })
       props.onDone(created, server.id)
     } catch (cause) {
@@ -1781,7 +1826,11 @@ function ScheduledForm(props: {
           "overflow-wrap": "anywhere",
         }}
       >
-        {targetMode() === "new"
+        {targetMode() === "new" && remoteNode()
+          ? nodeDir()
+            ? `Tied to: a new session in ${nodeDir()} on ${remoteNode()!.name}`
+            : `Tied to: a new session on ${remoteNode()!.name}; choose a project.`
+          : targetMode() === "new"
           ? getScheduledDirectory()
             ? `Tied to: a new session in ${getScheduledDirectory()}`
             : "Tied to: set the Scheduled project directory in the plugin options."
@@ -1848,9 +1897,49 @@ function ScheduledForm(props: {
               options={targetOptions()}
             />
           </Field>
+          <Show when={targetMode() === "new" && swarm() && !seed()}>
+            {(_) => {
+              const NodePicker = swarm()!.NodePicker
+              return (
+                <div data-sched-node-picker style={{ display: "contents" }}>
+                  <Field label="Run on" hint="The task runs on that server's own automation engine, also while this app is closed.">
+                    <NodePicker label="Run on" require="automations" value={nodeID() || scheduledServer()?.id || ""} onChange={chooseNode} />
+                  </Field>
+                  <Show when={remoteNode()}>
+                    {(node) => {
+                      const ProjectPicker = swarm()!.ProjectPicker
+                      return (
+                        <Field label={`Project on ${node().name}`}>
+                          <ProjectPicker
+                            label={`Project on ${node().name}`}
+                            node={node().id}
+                            value={nodeDir()}
+                            onChange={(directory: string) => {
+                              setNodeDir(directory)
+                              setError(undefined)
+                              void loadModels()
+                            }}
+                          />
+                        </Field>
+                      )
+                    }}
+                  </Show>
+                </div>
+              )
+            }}
+          </Show>
+          <Show when={nodeBlocked()}>
+            {(reason) => (
+              <div role="alert" data-sched-node-blocked style={{ color: warning, "font-size": "11px", "font-weight": 440, "line-height": "16px", "grid-column": "1 / -1" }}>
+                {reason()}
+              </div>
+            )}
+          </Show>
           <Show when={targetMode() === "new"}>
             <div style={{ color: muted, "font-size": "11px", "font-weight": 440, "line-height": "16px", "grid-column": "1 / -1" }}>
-              Each task gets its own chat in the Scheduled project. Its runs appear there, and the dashboard links to it.
+              {remoteNode()
+                ? `Each task gets its own chat in the chosen project on ${remoteNode()!.name}. Its runs appear there, and the dashboard links to it.`
+                : "Each task gets its own chat in the Scheduled project. Its runs appear there, and the dashboard links to it."}
             </div>
           </Show>
           <Show when={targetMode() === "other"}>
@@ -2015,7 +2104,7 @@ function ScheduledForm(props: {
         <props.ctx.ui.Button variant="ghost" onClick={props.onCancel}>
           Cancel
         </props.ctx.ui.Button>
-        <props.ctx.ui.Button variant="contrast" busy={busy()} disabled={busy()} onClick={() => void submit()}>
+        <props.ctx.ui.Button variant="contrast" busy={busy()} disabled={busy() || !!nodeBlocked()} onClick={() => void submit()}>
           {props.row ? "Save task" : "Create task"}
         </props.ctx.ui.Button>
       </div>

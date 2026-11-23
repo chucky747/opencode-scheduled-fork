@@ -141,6 +141,25 @@ Plugins should list the plugin as active.
 the automation's scheduled run count or last-run fields; those reflect runs by
 the automation engine.
 
+## Swarm integration (optional)
+
+When the Swarm plugin is installed and active (it provides the
+`opencode-swarm.nodes` contract, version 1), the create form's **New session**
+choice gets a **Run on** picker:
+
+- **This machine** (default) keeps today's behavior: a new chat in the Scheduled
+  project on this computer.
+- **Another node** asks for a **Project on <node>**. The task chat and the
+  automation are created through that server's own connection, so the task runs
+  on that node's automation engine, also while this app is closed. Its project
+  keeps its own name.
+- A node without `experimental.automations` shows **Enable
+  experimental.automations on <node>.** and the task cannot be created there.
+
+Scheduled defines its own copy of the contract token and does not import or
+require Swarm. Without Swarm the form looks and works exactly as before. Tasks on
+other connected servers already appear in the task list.
+
 ## Build
 
 The repository includes `dist/gui-experimental.cjs` so the plugin loads without a

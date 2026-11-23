@@ -66,6 +66,9 @@ function el(tag, attributes = {}, ...children) {
   return node
 }
 
+// Latest props of each stub Select, by label, so tests can drive host selects.
+const selectProps = new Map()
+
 function ui() {
   return {
     Icon: props => el("span", { "data-icon": props.name }),
@@ -94,7 +97,7 @@ function ui() {
     Dialog: props => el("div", { role: "dialog", "aria-label": props.title }, el("h1", {}, props.title), props.children),
     Switch: props => el("button", { role: "switch", "aria-label": props.label, "aria-checked": String(Boolean(props.checked)) }),
     TextInput: props => el("input", { "aria-label": props.label, value: props.value }),
-    Select: props => el("select", { "aria-label": props.label }),
+    Select: props => { selectProps.set(props.label, props); return el("select", { "aria-label": props.label }) },
     Keybind: props => el("span", {}, (props.keys ?? []).join("+")),
     Markdown: props => el("div", { "data-host-renderer": "markdown" }, props.text),
     Code: props => el("pre", { "data-host-renderer": "code" }, props.content),
@@ -165,6 +168,7 @@ function createHarness(options = {}) {
     MenuItem: { kind: "menu-item" },
     Panel: { kind: "panel" },
     Slot: { kind: "slot" },
+    Contract: { define: id => ({ id }) },
   }
 
   const server = {
@@ -193,12 +197,14 @@ function createHarness(options = {}) {
     options: {},
     signal: new AbortController().signal,
     stores: { state },
-    sessions: { current: () => session },
+    sessions: { current: () => session, list: () => (session ? [session] : []) },
     screen: { current: () => undefined },
     servers: {
-      list: () => ["sidecar"],
-      get: id => (id === "sidecar" ? server : undefined),
+      list: () => ["sidecar", ...Object.keys(options.remotes ?? {})],
+      get: id => (id === "sidecar" ? server : options.remotes?.[id]),
     },
+    // Optional Swarm provider (opencode-swarm.nodes v1); inactive unless a test passes one.
+    use: token => () => (token?.id === "opencode-swarm.nodes" && options.swarm ? { status: "active", value: options.swarm } : { status: "inactive" }),
     layout: {
       open(key, value, openOptions) { layouts.push({ key, session: value, ...openOptions }) },
       state: () => "closed",
@@ -675,4 +681,120 @@ test("an observed run keeps its recorded destination when the current task confi
   expect(preview.textContent).toContain("Original prompt")
   expect(preview.textContent).toContain("Original output")
   expect(preview.textContent).not.toContain("New prompt")
+})
+
+// SX1: optional Swarm node picker in the create form (contract opencode-swarm.nodes v1, local token, no Swarm import).
+describe("SX1 Swarm node picker (harness, no real app)", () => {
+  const remoteServer = () => {
+    const calls = { sessionCreate: [], automationCreate: [], rename: [] }
+    return {
+      calls,
+      server: {
+        id: "pi",
+        name: "pi",
+        connected: true,
+        data: { session: { get: id => ({ id, title: `Remote ${id}`, time: { updated: 1 } }), message: { list: () => [], sync: async () => {} } } },
+        client: {
+          experimental: {
+            automation: {
+              list: async () => [],
+              create: async input => { calls.automationCreate.push(structuredClone(input)); return { ...input, id: "auto_remote", server: "pi", status: "active" } },
+            },
+          },
+          session: {
+            create: async input => { calls.sessionCreate.push(structuredClone(input)); return { id: "ses_remote", projectID: "p_remote" } },
+            get: async input => ({ data: { title: `Remote ${input.sessionID}` } }),
+            remove: async () => {},
+          },
+          model: { list: async () => ({ data: [] }) },
+          project: { list: async () => [], update: async input => { calls.rename.push(input) } },
+        },
+      },
+    }
+  }
+  const swarmStub = (automations = true) => {
+    const picked = {}
+    const tracked = []
+    const nodes = [
+      { id: "sidecar", name: "This machine", local: true, health: "healthy", connected: true, compatible: true, capabilities: { automations: true } },
+      { id: "pi", name: "pi", local: false, health: "healthy", connected: true, compatible: true, capabilities: { automations } },
+    ]
+    return {
+      picked,
+      tracked,
+      value: {
+        version: 1,
+        nodes: () => nodes,
+        node: id => nodes.find(node => node.id === id),
+        refreshProjects: async () => {},
+        track: (server, id, label) => tracked.push([server, id, label]),
+        NodePicker: props => { picked.node = props; return el("span", { "data-test-node-picker": "", "data-value": props.value, "data-require": props.require }) },
+        ProjectPicker: props => { picked.project = props; return el("span", { "data-test-project-picker": props.node }) },
+      },
+    }
+  }
+  async function openCreate(h) {
+    h.commands[`${h.ctx.id}.create`].run("Check the remote deploy and report only problems.")
+    const panel = h.mountPanel(h.session)
+    await h.settle(80)
+    // With an open chat the form defaults to "This session"; the node choice belongs to "New session".
+    const sendTo = selectProps.get("Send to")
+    expect(sendTo.options.map(option => option.value)).toContain("new")
+    sendTo.onChange("new")
+    await h.settle()
+    return panel
+  }
+  const createButton = panel => [...panel.querySelectorAll("button")].find(button => button.textContent.trim() === "Create task")
+
+  test("without the Swarm contract the create form shows no node picker", async () => {
+    current = createHarness({ rows: [] })
+    const panel = await openCreate(current)
+    expect(createButton(panel)).toBeTruthy()
+    expect(panel.querySelector("[data-sched-node-picker]")).toBeNull()
+    expect(panel.querySelector("[data-test-node-picker]")).toBeNull()
+    expect(panel.textContent).not.toContain("Run on")
+  })
+
+  test("with Swarm, a remote node and project create the session and automation through that node's client", async () => {
+    const swarm = swarmStub(true)
+    const remote = remoteServer()
+    current = createHarness({ rows: [], swarm: swarm.value, remotes: { pi: remote.server } })
+    const panel = await openCreate(current)
+    const picker = panel.querySelector("[data-test-node-picker]")
+    expect(picker).toBeTruthy()
+    expect(picker.getAttribute("data-value")).toBe("sidecar")
+    expect(picker.getAttribute("data-require")).toBe("automations")
+    swarm.picked.node.onChange("pi")
+    await current.settle()
+    expect(panel.querySelector('[data-test-project-picker="pi"]')).toBeTruthy()
+    swarm.picked.project.onChange("/srv/remote-project")
+    await current.settle()
+    expect(panel.textContent).toContain("Tied to: a new session in /srv/remote-project on pi")
+    createButton(panel).click()
+    await current.settle(120)
+    expect(remote.calls.sessionCreate).toHaveLength(1)
+    expect(remote.calls.sessionCreate[0].location).toEqual({ directory: "/srv/remote-project" })
+    expect(remote.calls.automationCreate).toHaveLength(1)
+    expect(remote.calls.automationCreate[0].sessionID).toBe("ses_remote")
+    expect(remote.calls.automationCreate[0].action.to).toEqual({ session: "ses_remote" })
+    expect(remote.calls.rename).toEqual([])
+    expect(swarm.tracked).toEqual([["pi", "ses_remote", remote.calls.automationCreate[0].name]])
+    expect(current.toasts.at(-1)?.description).toContain("new session on pi")
+  })
+
+  test("a node without automations shows the reason and creates nothing", async () => {
+    const swarm = swarmStub(false)
+    const remote = remoteServer()
+    current = createHarness({ rows: [], swarm: swarm.value, remotes: { pi: remote.server } })
+    const panel = await openCreate(current)
+    swarm.picked.node.onChange("pi")
+    await current.settle()
+    expect(panel.querySelector("[data-sched-node-blocked]")?.textContent).toBe("Enable experimental.automations on pi.")
+    swarm.picked.project?.onChange("/srv/remote-project")
+    await current.settle()
+    createButton(panel).click()
+    await current.settle(80)
+    expect(remote.calls.sessionCreate).toEqual([])
+    expect(remote.calls.automationCreate).toEqual([])
+  })
 })
