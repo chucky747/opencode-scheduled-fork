@@ -7,12 +7,12 @@
   "author": "chucky747",
   "repository": {
     "type": "git",
-    "url": "https://github.com/chucky747/opencode-scheduled.git"
+    "url": "https://github.com/jtmb/opencode-scheduled.git"
   },
   "bugs": {
-    "url": "https://github.com/chucky747/opencode-scheduled/issues"
+    "url": "https://github.com/jtmb/opencode-scheduled/issues"
   },
-  "homepage": "https://github.com/chucky747/opencode-scheduled#readme",
+  "homepage": "https://github.com/jtmb/opencode-scheduled#readme",
   "keywords": [
     "opencode",
     "opencode-plugin",

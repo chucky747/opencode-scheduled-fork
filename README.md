@@ -72,10 +72,12 @@ does not patch `app.asar`.
 
 ## Install
 
-Clone the plugin into the plugins folder used by your OpenCode config:
+Clone the plugin into the plugins folder used by your OpenCode config. The
+canonical repository is `jtmb/opencode-scheduled` (private); it continues the
+original `chucky747/opencode-scheduled` history:
 
 ```powershell
-git clone https://github.com/chucky747/opencode-scheduled.git `
+git clone https://github.com/jtmb/opencode-scheduled.git `
   "$env:USERPROFILE\.config\opencode\plugins\scheduled"
 ```
 
