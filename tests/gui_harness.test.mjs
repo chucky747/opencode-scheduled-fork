@@ -88,14 +88,33 @@ function ui() {
       return node
     },
     Tooltip: props => el("span", {}, props.children),
-    Menu: props => el("span", { "aria-label": props.label }, ...(props.items ?? []).map(item => el("button", {}, item.label))),
+    Menu(props) {
+      const node = el("span", { "aria-label": props.label })
+      const render = entries => entries.map(item => {
+        if (item?.type === "separator") return el("hr")
+        if (item?.type === "group") return el("div", { "data-menu-group": item.label }, render(item.items ?? []))
+        const entry = el("button", { type: "button", "data-menu-item": item.label }, item.label)
+        entry.disabled = Boolean(item.disabled)
+        if (item.icon) entry.setAttribute("data-icon", item.icon)
+        if (item.onSelect) entry.addEventListener("click", event => { event.stopPropagation(); item.onSelect() })
+        return entry
+      })
+      node.append(...render(props.items ?? []))
+      return node
+    },
     MenuItem: props => el("button", { role: "menuitem" }, props.label),
     MenuSeparator: () => el("hr"),
     MenuGroup: props => el("div", {}, props.children),
     MenuSub: props => el("div", {}, props.children),
     Loader: () => el("span", { role: "progressbar" }),
     Dialog: props => el("div", { role: "dialog", "aria-label": props.title }, el("h1", {}, props.title), props.children),
-    Switch: props => el("button", { role: "switch", "aria-label": props.label, "aria-checked": String(Boolean(props.checked)) }),
+    Switch(props) {
+      const node = el("button", { type: "button", role: "switch", "aria-label": props.label })
+      solid.createEffect(() => node.setAttribute("aria-checked", String(Boolean(props.checked))))
+      // The host flips the value; the plugin owns the signal.
+      node.addEventListener("click", () => props.onChange?.(!props.checked))
+      return node
+    },
     TextInput: props => el("input", { "aria-label": props.label, value: props.value }),
     Select: props => { selectProps.set(props.label, props); return el("select", { "aria-label": props.label }) },
     Keybind: props => el("span", {}, (props.keys ?? []).join("+")),
@@ -106,6 +125,9 @@ function ui() {
     SettingsRow: props => el("div", {}, props.title, props.children),
   }
 }
+
+// The docked panel's "This session" switch starts on; click it to widen the list.
+const scopeSwitch = container => container.querySelector('[role="switch"][aria-label="This session"]')
 
 function row(id, name, options = {}) {
   const lastRunAt = options.lastRunAt
@@ -132,6 +154,11 @@ function createHarness(options = {}) {
   const writes = []
   const toasts = []
   const tabs = []
+  const openTabs = options.openTabs ?? []
+  const closedTabs = []
+  const calls = { automationDelete: [], automationPause: [], automationResume: [], sessionRemove: [] }
+  const statusCalls = []
+  const sessions = options.sessions ?? []
   const layouts = []
   const selections = []
   const confirmations = []
@@ -151,7 +178,7 @@ function createHarness(options = {}) {
   }
 
   const state = {
-    value: { seen: "{}", history: JSON.stringify(options.history ?? {}), owned: "{}" },
+    value: { seen: "{}", history: JSON.stringify(options.history ?? {}), owned: JSON.stringify(options.owned ?? {}) },
     update(receiver) {
       const draft = structuredClone(this.value)
       receiver(draft)
@@ -177,7 +204,12 @@ function createHarness(options = {}) {
     connected: true,
     data: {
       session: {
-        get: id => ({ id, title: options.chatTitles?.[id] ?? `Chat ${id}`, time: { updated: 1 } }),
+        get: id => ({ id, title: options.chatTitles?.[id] ?? `Chat ${id}`, time: options.chatTimes?.[id] ?? { updated: 1 } }),
+        // The engine-driven status map the real host keeps from session.execution events.
+        // Only present when a test opts in, so the older busy-time fallback stays testable.
+        ...(options.statuses
+          ? { status: id => { statusCalls.push(id); return options.statuses[id] ?? "idle" } }
+          : {}),
         message: {
           list: id => options.messages?.[id] ?? [],
           sync: async id => { options.synced?.push(id) },
@@ -185,8 +217,37 @@ function createHarness(options = {}) {
       },
     },
     client: {
-      experimental: { automation: { list: options.list ?? (async () => options.rows ?? []) } },
-      session: { get: async input => ({ data: { title: `Chat ${input.sessionID}` } }) },
+      experimental: {
+        automation: {
+          list: options.list ?? (async () => options.rows ?? []),
+          delete: async input => {
+            calls.automationDelete.push(structuredClone(input))
+            // A real server drops the automation, so the next list reflects it.
+            const rows = options.rows
+            if (Array.isArray(rows)) {
+              const index = rows.findIndex(entry => entry.id === input.automationID)
+              if (index >= 0) rows.splice(index, 1)
+            }
+          },
+          pause: async input => { calls.automationPause.push(structuredClone(input)) },
+          resume: async input => { calls.automationResume.push(structuredClone(input)) },
+        },
+      },
+      session: {
+        list: async input => ({
+          data: sessions
+            .filter(item => !input?.directory || !item.directory || item.directory === input.directory)
+            .map(item => ({ ...item })),
+          cursor: { next: null },
+        }),
+        get: async input => ({ data: { title: `Chat ${input.sessionID}` } }),
+        remove: async input => {
+          calls.sessionRemove.push(structuredClone(input))
+          const index = sessions.findIndex(item => item.id === input.sessionID)
+          if (index >= 0) sessions.splice(index, 1)
+          if (options.sessionRemoveError) throw new Error(options.sessionRemoveError)
+        },
+      },
     },
   }
 
@@ -194,7 +255,7 @@ function createHarness(options = {}) {
 
   const ctx = {
     id: "opencode-scheduled",
-    options: {},
+    options: options.pluginOptions ?? {},
     signal: new AbortController().signal,
     stores: { state },
     sessions: { current: () => session, list: () => (session ? [session] : []) },
@@ -211,8 +272,8 @@ function createHarness(options = {}) {
     },
     tabs: {
       open(value, openOptions) { tabs.push({ session: value, ...openOptions }) },
-      close() {},
-      list: () => [],
+      close(key) { closedTabs.push(key) },
+      list: () => openTabs,
     },
     dialogs: {
       open(render) {
@@ -290,6 +351,11 @@ function createHarness(options = {}) {
     state,
     toasts,
     tabs,
+    openTabs,
+    closedTabs,
+    calls,
+    sessions,
+    statusCalls,
     layouts,
     selections,
     confirmations,
@@ -526,6 +592,10 @@ describe("Scheduled manager chat metadata (harness, no real app)", () => {
   ])("only the panel's exact destination is labeled: %s", async (_name, panelSession, activeSession, sessionID, matches) => {
     current = manager(activeSession, sessionID)
     const panel = current.mountPanel(panelSession)
+    await current.settle()
+    // The panel now opens scoped to this session; these cases label a task that
+    // may belong to a different chat, so widen the list before checking rows.
+    scopeSwitch(panel).click()
     await current.settle()
     checkRow(panel, matches).click()
     checkDetail(panel, matches)
@@ -796,5 +866,492 @@ describe("SX1 Swarm node picker (harness, no real app)", () => {
     await current.settle(80)
     expect(remote.calls.sessionCreate).toEqual([])
     expect(remote.calls.automationCreate).toEqual([])
+  })
+})
+
+// Owner report: "there is no way for the user to delete tasks in scheduled."
+// The task screen's overflow menu had Delete, but a user who stayed in the list
+// had no task actions at all. Each row now carries the same menu (the Kanban
+// card pattern), and both menus run one delete routine.
+describe("Scheduled task actions in each task row (built bundle)", () => {
+  const session = { id: "ses_this", server: { id: "sidecar" } }
+  // A chat the plugin created for the task: the ownership store keys by row.
+  const ownedChat = { "sidecar\u0000auto_1": "ses_this" }
+
+  async function panelWith(rows, options = {}) {
+    current = createHarness({ session, rows, ...options })
+    const panel = current.mountPanel(session)
+    await current.settle()
+    return panel
+  }
+
+  const rowMenu = (container, name) => container.querySelector(`[aria-label="Actions for ${name}"]`)
+  const menuItems = menu => [...menu.querySelectorAll("[data-menu-item]")]
+  const labels = menu => menuItems(menu).map(node => node.textContent.trim())
+  const item = (menu, label) => menuItems(menu).find(node => node.textContent.trim() === label)
+  // The list's filter strip is also a tablist, so look for the task screen's tabs.
+  const screenTabs = container =>
+    [...container.querySelectorAll('[role="tab"]')]
+      .map(tab => tab.textContent.trim())
+      .filter(label => label === "Details" || label === "Runs")
+
+  test("each row lists its task actions without opening the task", async () => {
+    const panel = await panelWith([row("auto_1", "Morning brief")])
+    const menu = rowMenu(panel, "Morning brief")
+    expect(menu).not.toBeNull()
+    expect(labels(menu)).toEqual(["Open chat", "Pause", "Edit", "Duplicate", "Delete"])
+    // Delete stays behind a separator, as in the task screen and Kanban.
+    expect(menu.querySelector("hr")).not.toBeNull()
+    menu.click()
+    await current.settle()
+    expect(screenTabs(panel)).toEqual([])
+
+    item(menu, "Open chat").click()
+    await current.settle()
+    expect(current.tabs).toEqual([{ session: { server: "sidecar", id: "ses_this" }, focus: true }])
+    expect(screenTabs(panel)).toEqual([])
+  })
+
+  test("the row stays a keyboard-reachable control that opens the task screen", async () => {
+    const panel = await panelWith([row("auto_1", "Morning brief")])
+    const taskRow = panel.querySelector(".sched-row")
+    // A host Menu is a button, so the row is a div with button semantics.
+    expect(taskRow.tagName).toBe("DIV")
+    expect(taskRow.getAttribute("role")).toBe("button")
+    expect(taskRow.tabIndex).toBe(0)
+    expect(taskRow.getAttribute("data-selected")).toBe("false")
+    expect(taskRow.getAttribute("aria-pressed")).toBe("false")
+
+    // Keys inside the menu trigger do not open the task.
+    rowMenu(panel, "Morning brief").dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    )
+    await current.settle()
+    expect(screenTabs(panel)).toEqual([])
+
+    taskRow.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+    await current.settle()
+    expect(screenTabs(panel)).toEqual(["Details", "Runs"])
+  })
+
+  test("a row click still opens Details", async () => {
+    const panel = await panelWith([row("auto_1", "Morning brief")])
+    panel.querySelector(".sched-row").click()
+    await current.settle()
+    expect(screenTabs(panel)).toEqual(["Details", "Runs"])
+    expect(panel.querySelector('[aria-label="Task actions"]')).not.toBeNull()
+  })
+
+  test("Delete from a row asks with the same confirmation as the task screen", async () => {
+    const fromRow = await panelWith([row("auto_1", "Morning brief")], { owned: ownedChat })
+    current.confirmAnswer = false
+    item(rowMenu(fromRow, "Morning brief"), "Delete").click()
+    await current.settle()
+    expect(current.confirmations).toHaveLength(1)
+    const rowConfirmation = current.confirmations[0]
+    // Cancelling deletes nothing and reports nothing.
+    expect(current.calls.automationDelete).toEqual([])
+    expect(current.calls.sessionRemove).toEqual([])
+    expect(current.toasts).toEqual([])
+    expect(rowConfirmation).toEqual({
+      title: "Delete scheduled task?",
+      description: "“Morning brief” will stop and be removed, together with its chat and messages.",
+      confirm: "Delete",
+      danger: true,
+    })
+    current.dispose()
+
+    const fromDetail = await panelWith([row("auto_1", "Morning brief")], { owned: ownedChat })
+    fromDetail.querySelector(".sched-row").click()
+    await current.settle()
+    current.confirmAnswer = false
+    item(fromDetail.querySelector('[aria-label="Task actions"]'), "Delete").click()
+    await current.settle()
+    expect(current.confirmations).toEqual([rowConfirmation])
+    expect(current.calls.automationDelete).toEqual([])
+  })
+
+  test("confirming a row delete removes the automation once and its owned chat", async () => {
+    const panel = await panelWith([row("auto_1", "Morning brief")], {
+      owned: ownedChat,
+      openTabs: [{ key: "tab-1", session: { id: "ses_this", server: { id: "sidecar" } } }],
+    })
+    current.confirmAnswer = true
+    item(rowMenu(panel, "Morning brief"), "Delete").click()
+    await current.settle(120)
+    expect(current.calls.automationDelete).toEqual([{ automationID: "auto_1" }])
+    expect(current.calls.sessionRemove).toEqual([{ sessionID: "ses_this" }])
+    // The chat it removed closes its open tab.
+    expect(current.closedTabs).toEqual(["tab-1"])
+    expect(current.toasts.at(-1)).toEqual({
+      variant: "success",
+      title: "Scheduled task deleted",
+      description: "The task and its chat were removed.",
+    })
+    expect(panel.querySelectorAll(".sched-row")).toHaveLength(0)
+  })
+
+  test("a chat shared with another task and an externally-added chat are kept", async () => {
+    const sharedRows = [
+      row("auto_1", "Morning brief"),
+      row("auto_2", "Evening brief"),
+    ]
+    const shared = await panelWith(sharedRows, { owned: ownedChat })
+    current.confirmAnswer = true
+    item(rowMenu(shared, "Morning brief"), "Delete").click()
+    await current.settle(120)
+    expect(current.calls.automationDelete).toEqual([{ automationID: "auto_1" }])
+    expect(current.calls.sessionRemove).toEqual([])
+    expect(current.toasts.at(-1).description).toBe("The task was removed. Its chat is still used by another task.")
+    // The other task and its chat stay.
+    expect(shared.querySelectorAll(".sched-row")).toHaveLength(1)
+    expect(shared.textContent).toContain("Evening brief")
+    current.dispose()
+
+    const external = await panelWith([row("auto_3", "Added to a chat", { target: "ses_elsewhere" })])
+    current.confirmAnswer = true
+    item(rowMenu(external, "Added to a chat"), "Delete").click()
+    await current.settle(120)
+    expect(current.calls.automationDelete).toEqual([{ automationID: "auto_3" }])
+    expect(current.calls.sessionRemove).toEqual([])
+    expect(current.toasts.at(-1).description).toBe("The task was removed. Its chat was kept.")
+  })
+
+  test("a chat that is already gone does not fail the delete", async () => {
+    const panel = await panelWith([row("auto_1", "Morning brief")], {
+      owned: ownedChat,
+      sessionRemoveError: "Session not found: ses_this",
+    })
+    current.confirmAnswer = true
+    item(rowMenu(panel, "Morning brief"), "Delete").click()
+    await current.settle(120)
+    expect(current.calls.automationDelete).toEqual([{ automationID: "auto_1" }])
+    expect(current.calls.sessionRemove).toEqual([{ sessionID: "ses_this" }])
+    expect(current.toasts).toEqual([{
+      variant: "success",
+      title: "Scheduled task deleted",
+      description: "The task and its chat were removed.",
+    }])
+  })
+
+  test("each row lists only the actions that apply to it", async () => {
+    const finished = {
+      ...row("auto_done", "Finished task", { status: "done" }),
+      trigger: { type: "event", server: "sidecar", event: "checks.done" },
+    }
+    const noChat = {
+      ...row("auto_nochat", "No chat yet"),
+      sessionID: undefined,
+      action: { type: "prompt", prompt: "" },
+    }
+    const paused = row("auto_paused", "Paused task", { status: "paused" })
+    const panel = await panelWith([finished, noChat, paused])
+    // "No chat yet" belongs to no session, so the panel's default scope hides
+    // it; widen the list to check every row's actions.
+    scopeSwitch(panel).click()
+    await current.settle()
+    // A done event task: no Pause/Resume, no Edit, still Delete.
+    expect(labels(rowMenu(panel, "Finished task"))).toEqual(["Open chat", "Duplicate", "Delete"])
+    // No chat target: no Open chat.
+    expect(labels(rowMenu(panel, "No chat yet"))).toEqual(["Pause", "Edit", "Duplicate", "Delete"])
+    expect(labels(rowMenu(panel, "Paused task"))).toEqual(["Open chat", "Resume", "Edit", "Duplicate", "Delete"])
+
+    item(rowMenu(panel, "Paused task"), "Resume").click()
+    await current.settle()
+    expect(current.calls.automationResume).toEqual([{ automationID: "auto_paused" }])
+  })
+})
+
+// Owner report 2026-11-24: "scheduled keeps spinning even when there is no task actively
+// running." The header spun whenever any task's chat was busy, including a chat the user
+// was working in that a task had been added to. Only a turn the task's own run started counts.
+describe("Scheduled spinner only while a task runs (built bundle)", () => {
+  const session = { id: "ses_this", server: { id: "sidecar" } }
+
+  async function headerWith(rows, chatTimes) {
+    current = createHarness({ session, rows, chatTimes })
+    // The stub Button renders its children once, so mount after the first list load.
+    await current.settle(80)
+    const container = current.document.createElement("div")
+    current.document.body.appendChild(container)
+    const slot = current.headerSlot()
+    const unmount = solidWeb.render(() => slot.render({ session }), container)
+    const dispose = current.dispose.bind(current)
+    current.dispose = () => { unmount(); dispose() }
+    await current.settle(80)
+    return container
+  }
+  const spinning = container => container.querySelector('[role="progressbar"]') !== null
+
+  test("a busy chat the user is working in does not spin for an old run", async () => {
+    const now = Date.now()
+    const header = await headerWith(
+      [row("auto_1", "Morning brief", { lastRunAt: now - 3_600_000 })],
+      { ses_this: { updated: now, busy: now - 5_000, idle: now - 600_000 } },
+    )
+    expect(spinning(header)).toBe(false)
+    expect(header.textContent).toContain("Scheduled")
+  })
+
+  test("a chat busy with the task's own run spins", async () => {
+    const now = Date.now()
+    const header = await headerWith(
+      [row("auto_1", "Morning brief", { lastRunAt: now - 2_000 })],
+      { ses_this: { updated: now, busy: now - 1_500, idle: now - 600_000 } },
+    )
+    expect(spinning(header)).toBe(true)
+    const panel = current.mountPanel(session)
+    await current.settle()
+    expect(panel.textContent).toContain("Morning brief is running")
+    expect(panel.querySelector('[role="progressbar"]')).not.toBeNull()
+  })
+
+  test("a run that finished, then a new user turn, does not spin", async () => {
+    const now = Date.now()
+    const header = await headerWith(
+      [row("auto_1", "Morning brief", { lastRunAt: now - 10_000 })],
+      { ses_this: { updated: now, busy: now - 1_000, idle: now - 4_000 } },
+    )
+    expect(spinning(header)).toBe(false)
+  })
+
+  test("an idle chat and a task that never ran do not spin", async () => {
+    const now = Date.now()
+    const idle = await headerWith(
+      [row("auto_1", "Morning brief", { lastRunAt: now - 20_000 })],
+      { ses_this: { updated: now, busy: now - 20_000, idle: now - 2_000 } },
+    )
+    expect(spinning(idle)).toBe(false)
+    current.dispose()
+    const never = await headerWith([row("auto_1", "Morning brief")], { ses_this: { updated: now, busy: now - 1_000 } })
+    expect(spinning(never)).toBe(false)
+  })
+
+  test("a due task is named in the panel but does not spin", async () => {
+    current = createHarness({
+      session,
+      rows: [{ ...row("auto_1", "Morning brief"), nextDueAt: Date.now() - 60_000 }],
+    })
+    const panel = current.mountPanel(session)
+    await current.settle(80)
+    expect(panel.textContent).toContain("Morning brief is due")
+    expect(panel.querySelector('[role="progressbar"]')).toBeNull()
+  })
+})
+
+// Owner request 2026-11-26: the panel's "This session" switch starts on, so the
+// docked panel opens showing only the tasks for the chat it is docked in.
+describe("Scheduled panel opens scoped to this session (built bundle)", () => {
+  const session = { id: "ses_this", server: { id: "sidecar" } }
+  const other = { id: "ses_other_chat", server: { id: "sidecar" } }
+  const taskRows = () => [
+    row("auto_this", "Morning brief"),
+    row("auto_other", "Other chat brief", { sessionID: other.id, target: other.id }),
+    row("auto_paused", "Afternoon brief", { status: "paused" }),
+  ]
+  const noChat = () => ({
+    ...row("auto_nochat", "No chat yet"),
+    sessionID: undefined,
+    action: { type: "prompt", prompt: "" },
+  })
+  const names = container => [...container.querySelectorAll(".sched-row")]
+    .map(node => node.querySelector('[aria-label^="Actions for "]')?.getAttribute("aria-label").slice("Actions for ".length))
+  const counts = container => Object.fromEntries(
+    [...container.querySelectorAll('[role="tab"]')]
+      .map(tab => [tab.children[0].textContent.trim(), Number(tab.children[1].textContent)]),
+  )
+  async function open(rows) {
+    current = createHarness({ session, rows })
+    const panel = current.mountPanel(session)
+    await current.settle()
+    return panel
+  }
+
+  test("opens with only this chat's tasks and the switch on", async () => {
+    const panel = await open(taskRows())
+    expect(scopeSwitch(panel).getAttribute("aria-checked")).toBe("true")
+    expect(names(panel)).toEqual(["Morning brief", "Afternoon brief"])
+    expect(counts(panel)).toEqual({ All: 2, Active: 1, Paused: 1, Done: 0 })
+  })
+
+  test("turning the switch off shows every task and the counts follow", async () => {
+    const panel = await open(taskRows())
+    expect(names(panel)).toEqual(["Morning brief", "Afternoon brief"])
+    scopeSwitch(panel).click()
+    await current.settle()
+    expect(scopeSwitch(panel).getAttribute("aria-checked")).toBe("false")
+    expect(names(panel)).toEqual(["Morning brief", "Other chat brief", "Afternoon brief"])
+    expect(counts(panel)).toEqual({ All: 3, Active: 2, Paused: 1, Done: 0 })
+  })
+
+  test("a task that belongs to no session is hidden while scoped", async () => {
+    const panel = await open([row("auto_this", "Morning brief"), noChat()])
+    expect(names(panel)).toEqual(["Morning brief"])
+    expect(counts(panel)).toEqual({ All: 1, Active: 1, Paused: 0, Done: 0 })
+    scopeSwitch(panel).click()
+    await current.settle()
+    expect(names(panel)).toEqual(["Morning brief", "No chat yet"])
+    expect(counts(panel)).toEqual({ All: 2, Active: 2, Paused: 0, Done: 0 })
+  })
+
+  test("a chat with no tasks of its own opens on the session empty state", async () => {
+    const panel = await open([
+      row("auto_other", "Other chat brief", { sessionID: other.id, target: other.id }),
+      noChat(),
+    ])
+    expect(scopeSwitch(panel).getAttribute("aria-checked")).toBe("true")
+    expect(names(panel)).toEqual([])
+    expect(panel.textContent).toContain("No tasks for this session")
+    // The switch and the form agree: with the scope on, a task created from the
+    // panel starts by targeting the current chat.
+    const newTask = [...panel.querySelectorAll("button")].find(button => button.textContent.trim() === "New task")
+    newTask.click()
+    await current.settle()
+    const sendTo = selectProps.get("Send to")
+    expect(sendTo.value).toBe("current")
+    expect(sendTo.options[0]).toEqual({ value: "current", label: "This session" })
+  })
+})
+
+// Owner report: deleting a Scheduled task could erase a chat the plugin did not
+// create. The old fallback called any chat in the Scheduled folder with the
+// task's title "owned". A child-run task also left one chat behind per run.
+function childRow(id, name, options = {}) {
+  const lastRunAt = options.lastRunAt
+  return {
+    id,
+    name,
+    server: "sidecar",
+    projectID: "project-1",
+    sessionID: options.sessionID ?? "ses_this",
+    directory: "C:/Scheduled",
+    trigger: { type: "cron", cron: "0 9 * * *" },
+    tz: "UTC",
+    action: { type: "prompt", prompt: options.prompt ?? "Review the deploy", to: { subagent: "general" } },
+    status: "active",
+    runCount: options.runCount ?? 0,
+    ...(lastRunAt ? { lastRunAt, lastOutcome: "fired" } : {}),
+    ...(options.lastOutput ? { lastOutput: options.lastOutput } : {}),
+    time: { created: 1, updated: lastRunAt ?? 1 },
+  }
+}
+
+describe("Scheduled delete only removes a chat it can prove it owns (built bundle)", () => {
+  const session = { id: "ses_this", server: { id: "sidecar" } }
+  // The directory option is what makes isScheduledDirectory true, the condition
+  // the old fallback keyed on.
+  const scheduled = { pluginOptions: { directory: "C:/Scheduled" } }
+  const menuItem = (container, label) =>
+    [...container.querySelectorAll("[data-menu-item]")].find(node => node.textContent.trim() === label)
+
+  async function remove(rows, options) {
+    current = createHarness({ session, rows, ...scheduled, ...options })
+    const panel = current.mountPanel(session)
+    await current.settle()
+    current.confirmAnswer = true
+    menuItem(panel.querySelector('[aria-label="Actions for ' + rows[0].name + '"]'), "Delete").click()
+    await current.settle(150)
+    return panel
+  }
+
+  test("a same-titled chat in the Scheduled folder is kept without an ownership record", async () => {
+    const panel = await remove([row("auto_1", "Morning brief")], {
+      chatTitles: { ses_this: "Morning brief" },
+      openTabs: [{ key: "tab-user", session: { id: "ses_this", server: { id: "sidecar" } } }],
+    })
+    // The task is deleted; the chat with the same title in the same folder is not.
+    expect(current.calls.automationDelete).toEqual([{ automationID: "auto_1" }])
+    expect(current.calls.sessionRemove).toEqual([])
+    expect(current.closedTabs).toEqual([])
+    // The confirmation names the kept chat instead of assuming it is the task's.
+    expect(current.confirmations[0].description).toContain("Its chat “Morning brief” stays")
+    expect(current.toasts.at(-1).description).toBe("The task was removed. Its chat was kept.")
+    expect(panel.querySelectorAll(".sched-row")).toHaveLength(0)
+  })
+
+  test("a child-run task removes the chats its runs created, after naming the count", async () => {
+    const chats = [
+      { id: "ses_this", directory: "C:/Scheduled" },
+      { id: "ses_aut_child_1", directory: "C:/Scheduled" },
+      { id: "ses_aut_child_2", directory: "C:/Scheduled" },
+      { id: "ses_aut_child_3", directory: "C:/Scheduled" },
+    ]
+    await remove([childRow("aut_child", "Nightly review", {
+      runCount: 3,
+      lastRunAt: Date.now() - 60_000,
+      lastOutput: "Delivered in ses_aut_child_3",
+    })], { sessions: chats })
+    expect(current.calls.automationDelete).toEqual([{ automationID: "aut_child" }])
+    // The creating chat (ses_this) is not a run chat and stays.
+    expect(current.calls.sessionRemove.map(call => call.sessionID).sort()).toEqual([
+      "ses_aut_child_1",
+      "ses_aut_child_2",
+      "ses_aut_child_3",
+    ])
+    expect(current.sessions.map(item => item.id)).toEqual(["ses_this"])
+    expect(current.sessions).toHaveLength(1)
+    expect(current.confirmations[0].description).toContain("3 chats its runs created")
+    expect(current.toasts.at(-1).description).toBe("The task and the 3 chats its runs created were removed.")
+  })
+
+  test("a run still working keeps its chat", async () => {
+    const chats = [
+      { id: "ses_this", directory: "C:/Scheduled" },
+      { id: "ses_aut_busy_1", directory: "C:/Scheduled" },
+      { id: "ses_aut_busy_2", directory: "C:/Scheduled" },
+    ]
+    await remove([childRow("aut_busy", "Busy review", {
+      runCount: 1,
+      lastRunAt: Date.now() - 2_000,
+      lastOutput: "Delivered in ses_aut_busy_1",
+    })], {
+      sessions: chats,
+      statuses: { ses_aut_busy_2: "running" },
+    })
+    expect(current.calls.sessionRemove.map(call => call.sessionID)).toEqual(["ses_aut_busy_1"])
+    expect(current.sessions.map(item => item.id)).toEqual(["ses_this", "ses_aut_busy_2"])
+  })
+})
+
+describe("Scheduled spinner reads the engine run status, not the chat store (built bundle)", () => {
+  const session = { id: "ses_this", server: { id: "sidecar" } }
+
+  async function mountHeader(options) {
+    current = createHarness({ session, ...options })
+    await current.settle(80)
+    const container = current.document.createElement("div")
+    current.document.body.appendChild(container)
+    const slot = current.headerSlot()
+    const unmount = solidWeb.render(() => slot.render({ session }), container)
+    const dispose = current.dispose.bind(current)
+    current.dispose = () => { unmount(); dispose() }
+    await current.settle(80)
+    return container
+  }
+  const spinning = container => container.querySelector('[role="progressbar"]') !== null
+
+  test("a child run in a chat this window never opened spins, via the run chat id", async () => {
+    const now = Date.now()
+    const header = await mountHeader({
+      rows: [childRow("aut_spin", "Spin check", { runCount: 2, lastRunAt: now - 1_500 })],
+      // No entry in the window's session store for that child; only the
+      // engine-backed status map knows it is executing.
+      statuses: { ses_aut_spin_3: "running" },
+    })
+    expect(spinning(header)).toBe(true)
+    expect(current.statusCalls).toContain("ses_aut_spin_3")
+    expect(current.ctx.servers.get("sidecar").data.session.get("ses_aut_spin_3").time.busy).toBeUndefined()
+  })
+
+  test("a recent run with no status map and no chat data is unknown, not idle", async () => {
+    const now = Date.now()
+    current = createHarness({
+      session,
+      rows: [childRow("aut_blind", "Blind check", { runCount: 1, lastRunAt: now - 1_000 })],
+    })
+    const panel = current.mountPanel(session)
+    await current.settle(80)
+    expect(panel.textContent).toContain("Blind check: run status unknown")
+    expect(panel.querySelector('[role="progressbar"]')).toBeNull()
   })
 })

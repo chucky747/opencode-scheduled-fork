@@ -325,6 +325,36 @@ function errorMessage(error: unknown) {
   return String(error)
 }
 
+// How long after a run fires its chat may become busy, and the clock tolerance
+// between this window's time and the server's for a Run task press.
+const RUN_START_SLACK_MS = 15_000
+const RUN_CLOCK_SLACK_MS = 2_000
+
+// A `{ subagent }` task's chat is created per run by the engine, which derives its
+// id from the automation id and run number and marks those chats with the
+// `ses_aut_` prefix (Automation.runSessionID / isRunSession in @opencode/schema
+// 2.3.2). The GUI bundle may not import @opencode/schema, so the rule is repeated
+// here; `docs/ARCHITECTURE.md` records where it comes from.
+const RUN_SESSION_PREFIX = "ses_aut_"
+
+function runSessionID(automationID: string, run: number) {
+  return `ses_${automationID}_${run}`
+}
+
+function isRunSessionID(sessionID: string) {
+  return sessionID.startsWith(RUN_SESSION_PREFIX)
+}
+
+// The chat a task's current run writes to: the next run's child chat for a
+// subagent task, else the task's own target.
+function currentRunChatID(row: Row) {
+  if (row.action.type === "prompt" && row.action.to?.subagent) {
+    return runSessionID(row.id, row.runCount + 1)
+  }
+  return targetSessionID(row)
+}
+
+
 function createMonitor(ctx: any) {
   const [rows, setRows] = createSignal<Row[]>([])
   const [loading, setLoading] = createSignal(true)
@@ -483,34 +513,84 @@ function createMonitor(ctx: any) {
     writeState(ctx, state)
   }
 
+  // A task may delete only the chat it recorded creating. A same-titled chat in
+  // the Scheduled folder is not evidence: the folder and a name are not an
+  // ownership record, and a name collision there is easy.
   const ownsChat = (row: Row) => {
     const target = targetSessionID(row)
-    if (!target) return false
-    if (readState(ctx).owned[row.key] === target) return true
-    if (!isScheduledDirectory(row.directory)) return false
-    if (target !== row.sessionID) return false
-    return chatTitle(ctx, row.server, target).trim() === row.name.trim()
+    return !!target && readState(ctx).owned[row.key] === target
   }
 
-  const sessionInfo = (row: Row) => {
-    const target = targetSessionID(row)
-    if (!target) return undefined
-    return ctx.servers.get(row.server)?.data?.session?.get?.(target)
+  // Run task presses in this window, keyed by row, so a manual run counts too.
+  const [started, setStarted] = createSignal<Record<string, number>>({})
+  const markStarted = (key: string) => {
+    setStarted((current) => ({ ...current, [key]: Date.now() }))
+    // The chat goes busy a moment after the prompt is sent; the 5 s tick picks it up.
   }
 
-  const isRunning = (row: Row) => {
-    const info = sessionInfo(row)
-    if (!info || info.time?.busy === undefined) return false
-    return !(info.time.idle !== undefined && info.time.idle >= info.time.busy)
+  // Whether a task is running, from the engine's own run status when the host has
+  // it: `data.session.status` is fed by session.execution events and a connect-time
+  // refresh of the server's active list, so it covers chats this window never
+  // opened. A child run chat belongs to one run, so its status needs no attribution;
+  // a shared chat can be busy with the user's own turn, so it stays "running" only
+  // when the busy period began with the task's own run. Without either an engine
+  // status or synced busy times, a recent run start is reported as unknown, never
+  // as idle.
+  type Runtime = "running" | "idle" | "unknown"
+  const sessionRuntime = (row: Row): Runtime => {
+    const child = row.action.type === "prompt" && !!row.action.to?.subagent
+    const runID = currentRunChatID(row)
+    if (!runID) return "idle"
+    // The engine increments runCount after a run, so the in-flight run is the next
+    // one; checking both numbers tolerates the other ordering.
+    const ids = child
+      ? [runSessionID(row.id, row.runCount + 1), runSessionID(row.id, row.runCount)]
+      : [runID]
+    const data = ctx.servers.get(row.server)?.data?.session
+    const statusOf = (id: string): string | undefined =>
+      typeof data?.status === "function" ? data.status(id) : undefined
+    const statuses = ids.map(statusOf)
+    const status = statuses.includes("running")
+      ? "running"
+      : statuses.every((value) => value === "idle")
+        ? "idle"
+        : undefined
+    const info = data?.get?.(targetSessionID(row) ?? runID)
+    const busy = info?.time?.busy
+    const idle = info?.time?.idle
+    const starts = [row.lastRunAt, started()[row.key]].filter(
+      (at): at is number => typeof at === "number" && at > 0,
+    )
+    const ownTurn = () => {
+      if (typeof busy !== "number") return false
+      if (typeof idle === "number" && idle >= busy) return false
+      return starts.some(
+        (at) =>
+          // No idle between the run and now: the current busy period is that run's.
+          (typeof idle !== "number" || at + RUN_CLOCK_SLACK_MS >= idle) &&
+          // The busy period began with (or before, when queued behind) the run.
+          busy <= at + RUN_START_SLACK_MS,
+      )
+    }
+    if (status === "idle") return "idle"
+    if (status === "running") {
+      if (child) return "running"
+      if (typeof busy === "number") return ownTurn() ? "running" : "idle"
+      return "unknown"
+    }
+    if (typeof busy === "number") return ownTurn() ? "running" : "idle"
+    return starts.some((at) => Date.now() - at <= RUN_START_SLACK_MS) ? "unknown" : "idle"
   }
 
-  const runningRows = () => rows().filter(isRunning)
+  const runningRows = () => rows().filter((row) => sessionRuntime(row) === "running")
+  const unknownRows = () => rows().filter((row) => sessionRuntime(row) === "unknown")
   const dueRows = () =>
     rows().filter(
       (row) => row.status === "active" && row.nextDueAt !== undefined && row.nextDueAt <= now(),
     )
 
-  const activity = () => runningRows().length > 0 || dueRows().length > 0
+  const activity = () =>
+    runningRows().length > 0 || unknownRows().length > 0 || dueRows().length > 0
 
   const runningLabel = () => {
     const active = runningRows()
@@ -519,6 +599,9 @@ function createMonitor(ctx: any) {
     const due = dueRows()
     if (due.length === 1) return `${due[0].name} is due`
     if (due.length > 1) return `${due.length} scheduled tasks are due`
+    const unknown = unknownRows()
+    if (unknown.length === 1) return `${unknown[0].name}: run status unknown`
+    if (unknown.length > 1) return `${unknown.length} scheduled tasks: run status unknown`
     return ""
   }
 
@@ -544,7 +627,7 @@ function createMonitor(ctx: any) {
     if (runTimer) clearInterval(runTimer)
   })
 
-  return { rows, loading, error, unread, running, runningRows, dueRows, activity, runningLabel, refresh: load, markSeen, markOwned, ownsChat, history, seenAt }
+  return { rows, loading, error, unread, running, runningRows, unknownRows, dueRows, activity, runningLabel, refresh: load, markSeen, markOwned, markStarted, ownsChat, history, seenAt }
 }
 
 type Monitor = ReturnType<typeof createMonitor>
@@ -723,32 +806,246 @@ function ErrorNotice(props: { ctx: any; children: any }) {
   )
 }
 
-function RowButton(props: { ctx: any; row: Row; session?: DockedSession; selected: boolean; unread: boolean; onClick: () => void }) {
+// The chats the runs of a `{ subagent }` task created. The engine names each one
+// from the automation id and lives in the automation's directory, so they are
+// found without guessing by title. `undefined` means the list could not be read.
+const RUN_CHAT_PAGE = 200
+const RUN_CHAT_PAGES = 50
+
+async function runChatsFor(server: any, row: Row): Promise<string[] | undefined> {
+  if (row.action.type !== "prompt" || !row.action.to?.subagent) return []
+  const list = server?.client?.session?.list
+  if (typeof list !== "function") return undefined
+  const prefix = `ses_${row.id}_`
+  const found = new Set<string>()
+  let cursor: string | undefined
+  try {
+    for (let page = 0; page < RUN_CHAT_PAGES; page++) {
+      const result = await list.call(server.client.session, {
+        directory: row.directory,
+        limit: RUN_CHAT_PAGE,
+        ...(cursor ? { cursor } : {}),
+      })
+      for (const chat of result?.data ?? []) {
+        if (typeof chat?.id === "string" && chat.id.startsWith(prefix) && isRunSessionID(chat.id)) {
+          found.add(chat.id)
+        }
+      }
+      cursor = result?.cursor?.next ?? undefined
+      if (!cursor) break
+    }
+  } catch {
+    return undefined
+  }
+  // A run that is still working keeps its chat: deleting it would cut the run off.
+  found.delete(runSessionID(row.id, row.runCount + 1))
+  return [...found]
+}
+
+function plural(count: number, one: string, many: string) {
+  return count === 1 ? one : many
+}
+
+// One delete path for the task screen's overflow menu and every task row's
+// menu, so the confirmation copy, the chat cascade and the toast stay in step.
+async function deleteTask(ctx: any, monitor: Monitor, row: Row) {
+  const sessionID = targetSessionID(row)
+  const child = row.action.type === "prompt" && !!row.action.to?.subagent
+  const owned = monitor.ownsChat(row)
+  const shared = !!sessionID && monitor.rows().some(
+    (other) =>
+      other.key !== row.key &&
+      other.server === row.server &&
+      targetSessionID(other) === sessionID,
+  )
+  // Child-run chats are the task's own by construction; a chat another task still
+  // uses is kept even when it is one of them.
+  const found = await runChatsFor(ctx.servers.get(row.server), row)
+  const runChats = found?.filter((id) => !(shared && id === sessionID))
+  const keepChat = sessionID ? chatTitle(ctx, row.server, sessionID) : ""
+  const runCount = runChats?.length ?? 0
+  const ok = await ctx.dialogs.confirm({
+    title: "Delete scheduled task?",
+    description: !child && !sessionID
+      ? `“${row.name}” will stop and be removed.`
+      : owned && shared
+        ? `“${row.name}” will stop and be removed. Its chat stays because another task uses it.`
+        : owned
+          ? `“${row.name}” will stop and be removed, together with its chat and messages.`
+          : runChats === undefined
+            ? `“${row.name}” will stop and be removed. Its run chats stay: they could not be checked.`
+            : runCount
+              ? `“${row.name}” will stop and be removed, together with the ${runCount} ${plural(runCount, "chat", "chats")} its runs created.`
+              : child
+                ? `“${row.name}” will stop and be removed. It has no run chats.`
+                : `“${row.name}” will stop and be removed. Its chat “${keepChat}” stays: the plugin did not create it.`,
+    confirm: "Delete",
+    danger: true,
+  })
+  if (!ok) return false
+  const server = ctx.servers.get(row.server)
+  if (!server) throw new Error("Server is no longer connected")
+  await server.client.experimental.automation.delete({ automationID: row.id })
+  const removeChat = async (id: string, strict: boolean) => {
+    const openTab = ctx.tabs
+      .list()
+      .find((item: any) => item.session?.id === id && item.session?.server?.id === row.server)
+    if (openTab) ctx.tabs.close(openTab.key)
+    try {
+      await server.client.session.remove({ sessionID: id })
+      return true
+    } catch (error) {
+      if (/not found|404/i.test(errorMessage(error))) return true
+      if (strict) throw error
+      return false
+    }
+  }
+  if (owned && !shared && sessionID) await removeChat(sessionID, true)
+  let failed = 0
+  for (const id of runChats ?? []) {
+    if (!(await removeChat(id, false))) failed += 1
+  }
+  ctx.toast.show({
+    variant: "success",
+    title: "Scheduled task deleted",
+    description: !child && !sessionID
+      ? "The task was removed."
+      : owned && shared
+        ? "The task was removed. Its chat is still used by another task."
+        : owned
+          ? "The task and its chat were removed."
+          : runChats === undefined
+            ? "The task was removed. Its run chats could not be checked and were kept."
+            : runCount
+              ? `The task and the ${runCount} ${plural(runCount, "chat", "chats")} its runs created were removed${failed ? `; ${failed} could not be removed` : ""}.`
+              : child
+                ? "The task was removed. It had no run chats."
+                : "The task was removed. Its chat was kept.",
+  })
+  return true
+}
+
+// The busy state a delete runs under: one refresh after a real delete, and the
+// same error toast as the other task actions.
+function createRemover(ctx: any, monitor: Monitor) {
+  const [busy, setBusy] = createSignal(false)
+  const remove = async (row: Row) => {
+    if (busy()) return
+    setBusy(true)
+    try {
+      if (!(await deleteTask(ctx, monitor, row))) return
+      await monitor.refresh()
+    } catch (error) {
+      ctx.toast.show({ variant: "error", title: "Scheduled task failed", description: errorMessage(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, remove }
+}
+
+function RowButton(props: {
+  ctx: any
+  monitor: Monitor
+  row: Row
+  session?: DockedSession
+  selected: boolean
+  unread: boolean
+  dialog?: DialogHandle
+  onClick: () => void
+  onEdit: () => void
+  onDuplicate: () => void
+}) {
+  const [busy, setBusy] = createSignal(false)
+  const remover = createRemover(props.ctx, props.monitor)
+  const disabled = () => busy() || remover.busy()
+
+  const toggle = async () => {
+    if (disabled()) return
+    setBusy(true)
+    try {
+      const server = props.ctx.servers.get(props.row.server)
+      if (!server) throw new Error("Server is no longer connected")
+      if (props.row.status === "paused") {
+        await server.client.experimental.automation.resume({ automationID: props.row.id })
+      } else {
+        await server.client.experimental.automation.pause({ automationID: props.row.id })
+      }
+      await props.monitor.refresh()
+    } catch (error) {
+      props.ctx.toast.show({ variant: "error", title: "Scheduled task failed", description: errorMessage(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openChat = () => {
+    if (!openTaskChat(props.ctx, props.row)) {
+      props.ctx.toast.show({ variant: "error", title: "No chat to open", description: "This run has not created a chat yet." })
+      return
+    }
+    props.dialog?.close()
+  }
+
+  // The task screen keeps these actions; the row menu is the second way in, so a
+  // user who stays in the list can still act on a task.
+  const items = () => [
+    ...(targetSessionID(props.row)
+      ? [{ label: "Open chat", icon: "bubble-5", onSelect: openChat }]
+      : []),
+    ...(props.row.status !== "done"
+      ? [
+          {
+            label: props.row.status === "paused" ? "Resume" : "Pause",
+            icon: props.row.status === "paused" ? "arrow-undo-down" : "stop",
+            disabled: disabled(),
+            onSelect: () => void toggle(),
+          },
+        ]
+      : []),
+    ...(props.row.trigger.type !== "event"
+      ? [{ label: "Edit", icon: "edit", onSelect: () => props.onEdit() }]
+      : []),
+    { label: "Duplicate", icon: "copy", onSelect: () => props.onDuplicate() },
+    { type: "separator" as const },
+    { label: "Delete", icon: "trash", disabled: disabled(), onSelect: () => void remover.remove(props.row) },
+  ]
+
   const subtitle = () => {
     const parts = [cadence(props.row), targetsChat(props.row, props.session) ? inThisChat : listDestination(props.ctx, props.row)]
     if (props.row.multiServer) parts.unshift(props.row.serverLabel)
     return parts.join(" · ")
   }
   return (
-    <button
-      type="button"
+    <div
       class="sched-row"
+      role="button"
+      tabIndex={0}
       data-selected={props.selected}
       aria-pressed={props.selected}
       onClick={props.onClick}
+      onKeyDown={(event) => {
+        // The menu trigger and its items keep their own keys.
+        if (event.target !== event.currentTarget) return
+        if (event.key !== "Enter" && event.key !== " ") return
+        event.preventDefault()
+        props.onClick()
+      }}
       style={{
         width: "100%",
+        "box-sizing": "border-box",
         "text-align": "left",
-        border: "none",
         background: props.selected ? panel2 : "transparent",
         "border-radius": "var(--radius-md, 6px)",
         padding: "8px 6px",
-        display: "flex",
-        "flex-direction": "column",
-        gap: "3px",
+        display: "grid",
+        "grid-template-columns": "minmax(0, 1fr) auto",
+        "align-items": "start",
+        "row-gap": "3px",
+        "column-gap": "4px",
       }}
     >
-      <span style={{ display: "flex", "align-items": "center", gap: "8px", width: "100%" }}>
+      <span style={{ display: "flex", "align-items": "center", gap: "8px", width: "100%", "grid-column": "1", "grid-row": "1" }}>
         <Dot color={statusColor(props.row)} size={6} />
         <span style={{ color: text, "font-size": "13px", "font-weight": 530, "letter-spacing": "-0.04px", flex: 1, overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
           {props.row.name}
@@ -758,15 +1055,21 @@ function RowButton(props: { ctx: any; row: Row; session?: DockedSession; selecte
         </Show>
         <span style={{ color: faint, "font-size": "11px", "font-weight": 440, "flex-shrink": 0 }}>{statusLabel(props.row)}</span>
       </span>
-      <span style={{ color: muted, "font-size": "11px", "font-weight": 440, "padding-left": "14px", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+      <span style={{ "grid-column": "1", "grid-row": "2", color: muted, "font-size": "11px", "font-weight": 440, "padding-left": "14px", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
         {subtitle()}
       </span>
       <Show when={props.row.status === "active" && props.row.nextDueAt}>
-        <span style={{ color: faint, "font-size": "11px", "font-weight": 440, "padding-left": "14px" }}>
+        <span style={{ "grid-column": "1", "grid-row": "3", color: faint, "font-size": "11px", "font-weight": 440, "padding-left": "14px" }}>
           Next {relative(props.row.nextDueAt)}
         </span>
       </Show>
-    </button>
+      <div
+        style={{ "grid-column": "2", "grid-row": "1", display: "flex", "align-items": "center", "margin": "-3px -2px 0 0" }}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <props.ctx.ui.Menu label={`Actions for ${props.row.name}`} items={items()} />
+      </div>
+    </div>
   )
 }
 
@@ -878,6 +1181,7 @@ function Detail(props: {
   onDuplicate: () => void
 }) {
   const [busy, setBusy] = createSignal(false)
+  const remover = createRemover(props.ctx, props.monitor)
   const [runRequestedAt, setRunRequestedAt] = createSignal(0)
   const [tab, setTab] = createSignal("details")
   const [selectedRun, setSelectedRun] = createSignal<number>()
@@ -953,56 +1257,7 @@ function Detail(props: {
       }
     })
 
-  const remove = async () => {
-    const sessionID = target()
-    const owned = props.monitor.ownsChat(props.row)
-    const shared = !!sessionID && props.monitor.rows().some(
-      (row) =>
-        row.key !== props.row.key &&
-        row.server === props.row.server &&
-        targetSessionID(row) === sessionID,
-    )
-    const ok = await props.ctx.dialogs.confirm({
-      title: "Delete scheduled task?",
-      description: !sessionID
-        ? `“${props.row.name}” will stop and be removed.`
-        : owned && shared
-          ? `“${props.row.name}” will stop and be removed. Its chat stays because another task uses it.`
-          : owned
-            ? `“${props.row.name}” will stop and be removed, together with its chat and messages.`
-            : `“${props.row.name}” will stop and be removed. Its chat stays: the task was added to an existing chat.`,
-      confirm: "Delete",
-      danger: true,
-    })
-    if (!ok) return
-    await run(async () => {
-      const server = props.ctx.servers.get(props.row.server)
-      if (!server) throw new Error("Server is no longer connected")
-      await server.client.experimental.automation.delete({ automationID: props.row.id })
-      if (owned && !shared && sessionID) {
-        const openTab = props.ctx.tabs
-          .list()
-          .find((item: any) => item.session?.id === sessionID && item.session?.server?.id === props.row.server)
-        if (openTab) props.ctx.tabs.close(openTab.key)
-        try {
-          await server.client.session.remove({ sessionID })
-        } catch (error) {
-          if (!/not found|404/i.test(errorMessage(error))) throw error
-        }
-      }
-      props.ctx.toast.show({
-        variant: "success",
-        title: "Scheduled task deleted",
-        description: !sessionID
-          ? "The task was removed."
-          : owned && shared
-            ? "The task was removed. Its chat is still used by another task."
-            : owned
-              ? "The task and its chat were removed."
-              : "The task was removed. Its chat was kept.",
-      })
-    })
-  }
+  const remove = () => void remover.remove(props.row)
 
   const startRun = () => {
     if (props.row.action.type !== "prompt") return
@@ -1023,6 +1278,7 @@ function Detail(props: {
     }
     const text = props.row.action.prompt
     setRunRequestedAt(Date.now())
+    props.monitor.markStarted(props.row.key)
     setTimeout(() => setRunRequestedAt(0), 5_000)
     void run(async () => {
       await server.client.session.prompt({ sessionID, text })
@@ -1175,7 +1431,7 @@ function Detail(props: {
                 : []),
               { label: "Duplicate", onSelect: () => props.onDuplicate() },
               { type: "separator" as const },
-              { label: "Delete", disabled: busy(), onSelect: () => void remove() },
+              { label: "Delete", disabled: busy() || remover.busy(), onSelect: remove },
             ]}
           />
         </div>
@@ -2120,7 +2376,7 @@ function ScheduledPanel(props: {
   onConsume: () => void
 }) {
   const [mode, setMode] = createSignal<"list" | "create">("list")
-  const [scoped, setScoped] = createSignal(false)
+  const [scoped, setScoped] = createSignal(true)
   const [preferCurrent, setPreferCurrent] = createSignal(false)
   const [editing, setEditing] = createSignal<Row | undefined>()
   const [clone, setClone] = createSignal<Row | undefined>()
@@ -2252,7 +2508,10 @@ function ScheduledPanel(props: {
                 flex: 1,
               }}
             >
-              <props.ctx.ui.Loader size="small" />
+              {/* A due task is named, but only a running one spins. */}
+              <Show when={props.monitor.runningRows().length > 0}>
+                <props.ctx.ui.Loader size="small" />
+              </Show>
               <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
                 {props.monitor.runningLabel()}
               </span>
@@ -2303,11 +2562,14 @@ function ScheduledPanel(props: {
                       {(row) => (
                         <RowButton
                           ctx={props.ctx}
+                          monitor={props.monitor}
                           row={row}
                           session={docked()}
                           selected={false}
                           unread={!!row.lastRunAt && row.lastRunAt > props.monitor.seenAt(row.id)}
                           onClick={() => setSelected(row.key)}
+                          onEdit={() => startCreate(row)}
+                          onDuplicate={() => startCreate(undefined, row)}
                         />
                       )}
                     </For>
@@ -2545,10 +2807,14 @@ function ScheduledDialog(props: {
                 {(row) => (
                   <RowButton
                     ctx={props.ctx}
+                    monitor={props.monitor}
                     row={row}
                     selected={selectedRow()?.key === row.key}
                     unread={!!row.lastRunAt && row.lastRunAt > props.monitor.seenAt(row.id)}
+                    dialog={props.dialog}
                     onClick={() => setSelected(row.key)}
+                    onEdit={() => startCreate(row)}
+                    onDuplicate={() => startCreate(undefined, row)}
                   />
                 )}
               </For>
@@ -2671,7 +2937,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     if (chats.length === 0) {
       ctx.toast.show({
         title: "No scheduled chats for this session",
-        description: "Tasks that run in this chat show here. Manage every task from the + menu or the command palette.",
+        description: "Tasks that run in this chat show here. Open Scheduled from the chat header, the panel menu, or the command palette.",
       })
       return
     }

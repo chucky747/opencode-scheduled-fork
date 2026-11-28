@@ -23,7 +23,9 @@ export function targetSessionID(row: ChatRow): string | undefined {
   if (row.action.type !== "prompt") return row.sessionID
   if (row.action.to?.session) return row.action.to.session
   if (row.action.to?.subagent) {
-    const match = row.lastOutput?.match(/ses_[A-Za-z0-9]+/)
+    // A child run's chat id carries the automation id (`ses_aut_…_1`), so underscores
+    // are part of the id; stop only at non-id characters.
+    const match = row.lastOutput?.match(/ses_[A-Za-z0-9_]+/)
     return match?.[0]
   }
   return row.sessionID

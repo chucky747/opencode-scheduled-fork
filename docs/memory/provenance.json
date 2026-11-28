@@ -1,21 +1,54 @@
 {
   "notes": {
     "scheduled-header-manager": {
-      "applied": "2026-11-23T06:51:46+00:00",
-      "note_sha256": "e69a86067f793d6b35c9bc5ae6c1fa2f9cd4e2bd370af1126a0e27e2fb5c9fc3",
+      "applied": "2026-11-28T18:09:36+00:00",
+      "note_sha256": "cb55b4185b065a11dd8e1a2d9057d722693991dec8bd77a0f14f902f98cd60eb",
       "origin": "user-instruction",
       "review": {
         "basis": "user-instruction",
-        "recorded": "2026-11-23T06:51:46+00:00",
-        "reference": "Owner message 2026-11-23: scheduled button should always open scheduled"
+        "recorded": "2026-11-28T18:09:36+00:00",
+        "reference": "Re-verified 2026-11-28: disambiguated the panel menu entry point against the current source"
       },
       "sources": {
-        "README.md": "c34771622c5f5c403c9cfe3d69391b53ae39937a756a4b96023606d9351e12a4",
-        "src/gui.tsx": "812d51af81e995758a38e292c2d3a71f0a7069ea36ffaa2c94a3c2f8a702cd0a",
-        "tests/gui_harness.test.mjs": "be0a66530ba94b71b04c6eaa8d48513a9b1d3e09dfe695f0a3f8e22c00f69d5e"
+        "README.md": "61db7d35dee2b0270c76264ffc007392908a8a3ac00238eff504f8a8507890b5",
+        "src/gui.tsx": "347b97f45cd7b867066ca07e8d86f56c69b74beae134e468ce265914613eeff3",
+        "tests/gui_harness.test.mjs": "3e1143714d3889a18b259127474adce5e032187a49451fac36f25212c026b7df"
       },
-      "updated": "2026-11-23",
-      "verified": "2026-11-23"
+      "updated": "2026-11-28",
+      "verified": "2026-11-28"
+    },
+    "scheduled-panel-scoped-default": {
+      "applied": "2026-11-28T18:12:03+00:00",
+      "note_sha256": "1e08b276b7276936ad51ecd53cdc5258fa2a983132a727eacfc50e55c884afb7",
+      "origin": "user-instruction",
+      "review": {
+        "basis": "user-instruction",
+        "recorded": "2026-11-28T18:12:03+00:00",
+        "reference": "Re-verified 2026-11-28 after the documentation sweep; README hash refreshed"
+      },
+      "sources": {
+        "README.md": "61db7d35dee2b0270c76264ffc007392908a8a3ac00238eff504f8a8507890b5",
+        "src/gui.tsx": "347b97f45cd7b867066ca07e8d86f56c69b74beae134e468ce265914613eeff3",
+        "tests/gui_harness.test.mjs": "3e1143714d3889a18b259127474adce5e032187a49451fac36f25212c026b7df"
+      },
+      "updated": "2026-11-28",
+      "verified": "2026-11-28"
+    },
+    "scheduled-spinner-only-while-running": {
+      "applied": "2026-11-28T18:01:45+00:00",
+      "note_sha256": "c6fea42541f59d710d6bb538daf0757ecbac2eb34abb427dd53e9c5764a1545c",
+      "origin": "user-instruction",
+      "review": {
+        "basis": "user-instruction",
+        "recorded": "2026-11-28T18:01:45+00:00",
+        "reference": "Re-verified 2026-11-28 against current sources; owner documentation sweep"
+      },
+      "sources": {
+        "src/gui.tsx": "347b97f45cd7b867066ca07e8d86f56c69b74beae134e468ce265914613eeff3",
+        "tests/gui_harness.test.mjs": "3e1143714d3889a18b259127474adce5e032187a49451fac36f25212c026b7df"
+      },
+      "updated": "2026-11-28",
+      "verified": "2026-11-28"
     }
   },
   "version": 1

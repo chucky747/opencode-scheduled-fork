@@ -41,6 +41,16 @@ describe("targetSessionID", () => {
     expect(targetSessionID(child)).toBe("ses_abc123")
   })
 
+  test("keeps the underscores in an engine run chat id", () => {
+    const child = row({
+      key: "a",
+      sessionID: "ses_this",
+      action: { type: "prompt", to: { subagent: "general" } },
+      lastOutput: "Delivered in ses_aut_abc123_4",
+    })
+    expect(targetSessionID(child)).toBe("ses_aut_abc123_4")
+  })
+
   test("has no chat yet for a subagent target before the first child runs", () => {
     const parent = row({
       key: "a",

@@ -1,38 +1,43 @@
 # OpenCode Scheduled
 
-A GUI plugin for **OpenCode Desktop 2.3.2** that adds a docked **Scheduled** side
-panel for cron, interval, and one-shot tasks. It wraps OpenCode's native
-`experimental.automations` engine; the plugin does not run its own scheduler and
-does not patch `app.asar`.
+A GUI plugin for **OpenCode Desktop** that adds a docked **Scheduled** side
+panel for cron, interval, and one-shot tasks. This build targets the 2.3.2 GUI
+plugin packages. It wraps OpenCode's native `experimental.automations` engine;
+the plugin does not run its own scheduler and does not patch `app.asar`.
 
 ## Features
 
 - **Scheduled** in the chat header opens the manager even when the current chat
-  has no tasks. The `+` menu and `Ctrl+Shift+S` also open the manager.
+  has no tasks. The **Scheduled** command in the palette, its `Ctrl+Shift+S`
+  keybinding, and the panel menu open it too; **Schedule a task…** in the chat's
+  location menu and `/schedule` start a new task.
   **Open scheduled chats for this session** in the command palette opens the
   only linked chat, shows a picker for several, or shows a short hint if none
   are linked.
 - Docked side panel in the session's side region. A dialog is used only as a
   fallback when no session is open (Home or a draft).
 - Filters for All / Active / Paused / Done with search.
-- **This session** switch at the end of the filter strip: it narrows the list to
-  the tasks that belong to the chat the panel is docked in, and combines with the
-  status filters and search. The tab counts follow the scope. The dialog fallback
-  has no scope switch.
+- **This session** switch at the end of the filter strip: it starts on, so the
+  docked panel opens showing only the tasks that belong to the chat it is docked
+  in. Turn it off to see every task. It combines with the status filters and
+  search, and the tab counts follow the scope. The dialog fallback has no scope
+  switch.
 - Once, interval, and cron triggers with an explicit timezone.
-- **One chat per task** by default: each new task gets its own session in the
-  configured Scheduled project.
-- **This session** as a target for a task. It is preselected when the scope switch
-  is on or when `/schedule` runs in a chat; otherwise a new task still defaults to
-  a new chat in the Scheduled project.
+- **One chat per task**: unless a task targets the current chat, each new task
+  gets its own session in the configured Scheduled project.
+- **This session** as a target for a task. It is preselected when the docked
+  panel's scope switch is on (it starts on) or when `/schedule` runs in a chat;
+  otherwise a new task targets a new chat in the Scheduled project.
 - **Model picker** when creating a task chat, defaulting to the creating chat's
   model.
 - **Run task** in the task screen header starts the prompt immediately, with the
   host's busy state on the button while the chat is busy.
 - The task screen has one header bar with the task name, status, and **Run task**;
   **Open chat**, **Pause/Resume**, **Edit**, **Duplicate**, and **Delete** are in
-  the overflow menu. A summary line shows the schedule and next run, and the
-  prompt opens as rendered Markdown. The icon above it switches between the
+  its overflow menu, and each task row in the list has the same menu, so Delete
+  and the other task actions are reachable without opening the task. A summary
+  line shows the schedule and next run, and the prompt opens as rendered
+  Markdown. The icon above it switches between the
   rendered preview and the app's source block with its copy button. Drag the
   lower grip to resize the scrollable preview, or focus the grip and use
   Up/Down. **Details** opens first. **Runs** shows recent runs; select one to
@@ -47,13 +52,20 @@ does not patch `app.asar`.
 - New tasks take a name from the prompt's first line until you edit the name, so
   repeated scheduling of the same prompt cannot silently create identical tasks.
 - Pause, resume, duplicate, edit-as-recreate, and delete. Deleting removes the
-  task's chat only when the plugin created that chat for the task and no other
-  task uses it; a task added to an existing chat never deletes it. Chats created
-  by earlier versions are recognised when they live in the Scheduled project
-  directory and are titled like the task.
-- Unread counts in the chat header and titlebar, an unread dot on rows, local
-  recent-run history, last output, and an accurate running/due task name in the
-  list header.
+  task's chat only when the plugin's store records that it created that chat for
+  the task, and no other task uses it; a task added to an existing chat never
+  deletes it, and neither does a same-titled chat that merely lives in the
+  Scheduled folder. The confirmation and toast name the chat that stays.
+- Deleting a **new child each run** task removes that task's per-run chats too,
+  after the confirmation names how many there are. The chat the task was created
+  from is not one of them; a run chat still working is kept.
+- Unread counts in the chat header, an unread dot on rows, local recent-run
+  history, last output, and a list header that names the running or due task.
+  The header button spins only while a task is actually running. Running is read
+  from the engine's own run status for the run chat, so a child run counts even
+  when this window never opened its chat; a shared chat that is merely busy with
+  someone's own turn does not count, and a run that cannot be observed is shown
+  as "run status unknown" rather than idle.
 - The UI follows the host's own components and tokens: host buttons, icon
   buttons, menus, switches, text inputs, selects, loaders, code blocks, and
   Markdown, with `--v2-*` color tokens so light and dark themes apply. It uses
@@ -64,7 +76,8 @@ does not patch `app.asar`.
 
 ## Requirements
 
-- OpenCode Desktop **2.3.2** (GUI plugin API).
+- OpenCode Desktop with the GUI plugin API. This build targets the 2.3.2 plugin
+  packages.
 - `experimental.automations: true` in the OpenCode config.
 - A local directory for the Scheduled project, when a task gets its own chat
   there. The plugin creates sessions there, but does not create the directory
@@ -117,27 +130,29 @@ Reload OpenCode:
 & "$env:LOCALAPPDATA\Programs\ai.opencode.desktop\resources\opencode-cli.exe" reload
 ```
 
-The **Scheduled** entry appears in the chat header. Settings → Extensions →
-Plugins should list the plugin as active.
+After the reload, the **Scheduled** button appears in the chat header and
+**Scheduled** appears in the panel menu. The plugin adds no Settings page.
 
 ## Usage
 
 1. Open a chat.
-2. Click **Scheduled** in the chat header to open the manager. Use the `+` menu
-   or `Ctrl+Shift+S` for the same view, or `/schedule` to start creating a task.
-   For direct chat navigation, use **Open scheduled chats for this session**
-   in the command palette.
+2. Click **Scheduled** in the chat header to open the manager. Use the
+   **Scheduled** palette command or `Ctrl+Shift+S` for the same view. Use
+   **Schedule a task…** in the chat's location menu or `/schedule` to start
+   creating a task. For direct chat navigation, use **Open scheduled chats for
+   this session** in the command palette.
 3. Choose **New task**, enter a name and prompt, pick the target and model, and
    choose a schedule. **This session** sends the task to the chat you are in; it
    is preselected when the scope switch is on or when you run `/schedule` in a
    chat.
 4. Manage the task from the panel. **Run task** in the task screen header starts
    it immediately; **Open chat**, **Pause/Resume**, **Duplicate**, **Edit**, and
-   **Delete** are in the overflow menu. **Details** opens first; **Runs** shows
-   the output and available conversation for the selected run.
-5. Turn on **This session** at the end of the filter strip to show only the tasks
-   that belong to the current chat; it combines with the status filters and
-   search.
+   **Delete** are in the task screen's overflow menu and in each task row's menu.
+   **Details** opens first; **Runs** shows the output and available conversation
+   for the selected run.
+5. The panel opens with **This session** on at the end of the filter strip, so it
+   lists only the tasks that belong to the current chat. Turn it off to see every
+   task; either way it combines with the status filters and search.
 
 **Run task** sends the prompt directly to the task chat. It does not increment
 the automation's scheduled run count or last-run fields; those reflect runs by
@@ -165,43 +180,53 @@ other connected servers already appear in the task list.
 ## Build
 
 The repository includes `dist/gui-experimental.cjs` so the plugin loads without a
-build step. Rebuild after changing `src/gui.tsx`:
+build step. Rebuild after changing anything under `src/`:
 
 ```powershell
 $env:PATH = "$env:LOCALAPPDATA\Programs\bun;$env:PATH"
 bun install
 bun run typecheck
+bun test
 bun run build
 ```
 
 ## Limits
 
 - The GUI plugin API has no top-level sidebar registry. Entry points are the chat
-  header, the footer/titlebar item, the command palette, and the project/location
-  menu; the plugin cannot add a row beside **Projects**.
+  header button, the panel menu, the **Scheduled** palette command and its
+  keybinding, the mobile menu entry, and the chat's location menu
+  (**Schedule a task…**, which starts a new task). The plugin adds no Settings
+  page and cannot add a row beside **Projects**.
 - A "new child each run" task creates a nested child session per run, not a new
-  top-level chat.
+  top-level chat. Deleting the task removes those run chats, found in the task's
+  directory, except one the engine still reports as running.
+
 - The automation schema has no model, reasoning-effort, or worktree field. A new
   task chat is created with the model chosen in the form; later runs use that
   chat's current model.
 - There is no update endpoint. Editing creates the replacement first, then removes
   the old job; if the old job cannot be removed, the replacement is rolled back.
   Run count still resets.
-- Chat ownership is remembered in the plugin's local store on this machine. On
-  another machine, or after that store is cleared, only the fallback applies: a
-  chat counts as a task's own when it lives in the Scheduled project directory
-  and its title matches the task name. Other chats are kept when the task is
-  deleted.
+- Chat ownership is remembered in the plugin's local store on this machine. A
+  chat is deleted only when that record names it; without the record the chat is
+  kept, even when it sits in the Scheduled project directory under the task's
+  name. On another machine, or after that store is cleared, delete therefore
+  keeps every chat.
 - The server exposes only the last run. **Recent runs** is a local history
   approximation.
-- The GUI plugin API does not expose the session timeline component. The **Chat**
-  tab is a read-only preview from the session message store and host Markdown;
-  tool cards, the composer, and the rest of the timeline stay in the real chat
-  opened by **Open chat**.
+- The GUI plugin API does not expose the session timeline component. A run's
+  conversation in the **Runs** tab is a read-only preview from the session
+  message store and host Markdown; tool cards, the composer, and the rest of the
+  timeline stay in the real chat opened by **Open chat**.
 - Jobs run only while the OpenCode server is alive. Missed repeating slots are
   skipped; a missed one-shot runs once when the server comes back.
 - Unattended runs can stall on tool approval. Use narrow permissions for the
   recipient chat or a dedicated agent when running without supervision.
+- Covered by the local test harness but not yet exercised in the packaged app:
+  deleting a task from its row menu, the spinner that turns only while a task
+  runs, and the **This session** switch starting on. In Desktop 2.4.2 no
+  keyboard-only route was found that opens this panel, so these were not
+  checked there.
 
 ## License
 
