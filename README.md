@@ -1,4 +1,18 @@
-# OpenCode Scheduled
+<p align="center">
+  <img src="assets/splice.png" width="224" height="224" alt="Splice, the house mascot: an ink-drawn cyborg with a cable braid and red accents">
+</p>
+
+<h1 align="center">OpenCode Scheduled</h1>
+
+<p align="center">Cron, interval and one-shot tasks for OpenCode Desktop.</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="setup.md">Setup guide</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
+
+---
 
 A GUI plugin for **OpenCode Desktop** that adds a docked **Scheduled** side
 panel for cron, interval, and one-shot tasks. This build targets the 2.3.2 GUI
@@ -83,11 +97,18 @@ the plugin does not run its own scheduler and does not patch `app.asar`.
   there. The plugin creates sessions there, but does not create the directory
   itself.
 
-## Install
+## Installation
 
-Clone the plugin into the plugins folder used by your OpenCode config. The
-canonical repository is `jtmb/opencode-scheduled` (private); it continues the
-original `chucky747/opencode-scheduled` history:
+**Let your assistant handle setup.** Copy this prompt into a coding assistant
+with repository and terminal access; it is not a shell command:
+
+```text
+Read plugins/scheduled/setup.md and the checkout's AGENTS.md when it has one: inspect the paths and config, dry-run first, respect my current settings and existing permissions, leave the optional Swarm integration off unless I choose it, let me handle the directory choice where one is needed, then run the verification command and show me the result.
+```
+
+**Prefer the terminal?** Clone the plugin into the plugins folder used by your
+OpenCode config. The canonical repository is `jtmb/opencode-scheduled`
+(private); it continues the original `chucky747/opencode-scheduled` history:
 
 ```powershell
 git clone https://github.com/jtmb/opencode-scheduled.git `
@@ -228,6 +249,28 @@ bun run build
   keyboard-only route was found that opens this panel, so these were not
   checked there.
 
+## Documentation
+
+- [Setup guide](setup.md) — prerequisites, dry run, applied changes, rollback and verification.
+- [Architecture](docs/ARCHITECTURE.md) — how the panel wraps the host automation engine.
+- [Swarm integration](#swarm-integration-optional) — cross-node tasks, optional and runtime-detected.
+- [Limits](#limits) — what is covered by tests and what is not yet exercised in the packaged app.
+
+## You stay in control
+
+The plugin does not run its own scheduler: every job is a native OpenCode
+automation, visible in the same panel and cancellable there. Pause, resume, edit,
+duplicate and delete stay in the panel, and each task runs in a chat you can
+open and read. Nothing is sent to another service. Swarm controls appear only
+when Swarm is installed.
+
 ## License
 
 MIT
+
+<p align="center">
+  <sub>Logo: <code>assets/splice.png</code> from
+  <a href="https://github.com/jtmb/computer-use">jtmb/computer-use</a>
+  (<a href="https://raw.githubusercontent.com/jtmb/computer-use/main/assets/splice.png">source</a>, MIT);
+  448×448 (56 KB) — 2× the 224×224 display size — a high-quality downscale of the 1024×1024 original.</sub>
+</p>
