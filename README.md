@@ -204,12 +204,13 @@ The repository includes `dist/gui-experimental.cjs` so the plugin loads without 
 build step. Rebuild after changing anything under `src/`:
 
 ```powershell
-$env:PATH = "$env:LOCALAPPDATA\Programs\bun;$env:PATH"
-bun install
-bun run typecheck
-bun test
-bun run build
+npx --yes bun install
+npx --yes bun run typecheck
+npx --yes bun test
+npx --yes bun run build
 ```
+
+`npx --yes bun` fetches Bun when it is not installed; no global Bun is needed.
 
 ## Limits
 
