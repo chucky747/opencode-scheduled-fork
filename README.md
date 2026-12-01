@@ -103,12 +103,13 @@ the plugin does not run its own scheduler and does not patch `app.asar`.
 with repository and terminal access; it is not a shell command:
 
 ```text
-Read plugins/scheduled/setup.md and the checkout's AGENTS.md when it has one: inspect the paths and config, dry-run first, respect my current settings and existing permissions, leave the optional Swarm integration off unless I choose it, let me handle the directory choice where one is needed, then run the verification command and show me the result.
+Read setup.md (plugins/scheduled/setup.md in the monorepo) and the checkout's AGENTS.md when it has one: use the steps for my operating system, dry-run first, preserve my settings and permissions, leave optional Swarm off, let me choose the task directory if needed, then verify the install and show me the result.
 ```
 
-**Prefer the terminal?** Clone the plugin into the plugins folder used by your
-OpenCode config. The canonical repository is `jtmb/opencode-scheduled`
-(private); it continues the original `chucky747/opencode-scheduled` history:
+**Prefer the terminal?** On Linux, follow [Linux setup (Arch and Ubuntu)](setup.md#linux-setup-arch-and-ubuntu).
+The public canonical repository `jtmb/opencode-scheduled` continues the original
+`chucky747/opencode-scheduled` history. For the existing Windows setup, clone it
+into the plugins folder used by your OpenCode config:
 
 ```powershell
 git clone https://github.com/jtmb/opencode-scheduled.git `
