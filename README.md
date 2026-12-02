@@ -147,9 +147,11 @@ move it.
 The value is expanded by the plugin's server half over plugin RPC, because the
 window half has no home directory or environment of its own. Create the folder
 and register it as a project in the app (**Settings → Projects → Add project**);
-the plugin creates sessions there and names the project **Automations**. A
-project the plugin previously named **Scheduled** is renamed the next time it
-creates a task chat there.
+the plugin creates sessions there and names the project **Automations**. The
+create path renames the session's local project in that directory to
+**Automations** whenever its name differs, so a project previously named
+**Scheduled** or a custom-named project is renamed the next time it creates a
+task chat there.
 
 Reload OpenCode:
 

@@ -14,12 +14,14 @@ and manages their chats, and keeps a local history of runs.
 
 ## Current state
 
-- The working tree carries uncommitted work: the task-row actions menu with
-  Delete, the spinner that turns only while a task is actually running, the panel
-  opening scoped to the current chat, the conservative delete rule with the
-  child-run chat cascade, and the documentation in this file and
-  `docs/ARCHITECTURE.md`. `dist/gui-experimental.cjs` is rebuilt from `src/` and
-  is the file the app loads; rebuild after any change under `src/`.
+- The task-row actions menu with Delete, the spinner that turns only while a
+  task is actually running, the panel opening scoped to the current chat, the
+  conservative delete rule with the child-run chat cascade, and the
+  documentation in this file and `docs/ARCHITECTURE.md` are committed and
+  published. The Automations rename is private `7436e8d` plus memory `970f3d5`,
+  and public `83e7e88` plus memory `9d44c353`. `dist/gui-experimental.cjs` is
+  rebuilt from `src/` and is the file the app loads; rebuild after any change
+  under `src/`.
 - Delete removes a chat only when the plugin's `owned` store record names that
   exact session. The old "configured project folder and same title" fallback is
   gone: a same-titled user chat is kept, and the confirmation names the chat that
@@ -45,7 +47,9 @@ and manages their chats, and keeps a local history of runs.
   tab's `label` renders that clock beside **Automations** while `title`
   ("Automations") stays the accessible name.
 - New task chats are created in a project the plugin names **Automations**
-  (`project.update`); an existing project it once named "Scheduled" is renamed on
+  (`project.update`). The create path renames the session's local project in the
+  configured directory whenever its name is not already "Automations", so a
+  project previously named "Scheduled" or a custom-named project is renamed on
   the next task-chat creation there. The owner's configured directory is not
   moved: the current install keeps `~/Scheduled`.
 - Built against the `@opencode/plugin` and `@opencode/client` 2.4.3 packages
@@ -97,10 +101,16 @@ observed" until a route exists and a check is run.
    re-check it if the target moves again.
 4. `docs/monorepo-surfaces.md` still records this component as having no
    `HANDOFF.md`; it has one. Build owns that table.
-5. Durable note for the memory-curator (not written by hand): the product name is
-   **Automations**, the sidebar/menu/header/location-menu icon is the native
-   `clock`, and the 2.4.3 packages are the build target; internal ids and the
-   configured `~/Scheduled` directory stay unchanged.
+5. The product-name decision is recorded through the reviewed helper as
+   `docs/memory/product-name-automations-native-clock-icon.md` (origin
+   `user-instruction`, owner request 2026-12-01): the name is **Automations**, the
+   sidebar/menu/header/location-menu icon is the native `clock`, and the 2.4.3
+   packages are the build target; internal ids and the configured `~/Scheduled`
+   directory stay unchanged.
+6. `repo_memory.py check plugins/scheduled` reports `source-changed` for the
+   three older notes because README, `src/gui.tsx` and the harness changed in this
+   rename. Their claims still match the current code; re-verify them on the next
+   memory-curator pass. The new note itself has no findings.
 
 ## Rerun the checks
 
