@@ -1,5 +1,22 @@
 {
   "notes": {
+    "product-name-automations-native-clock-icon": {
+      "applied": "2026-12-02T04:32:36+00:00",
+      "note_sha256": "e5ba534d3d89f9340241adc18409927a58fc170889ea248a49c2f32fc2b61527",
+      "origin": "user-instruction",
+      "review": {
+        "basis": "user-instruction",
+        "recorded": "2026-12-02T04:32:36+00:00",
+        "reference": "Owner request 2026-12-01: rename Scheduled to Automations and use the same icon as automations in the sidebar"
+      },
+      "sources": {
+        "README.md": "4dd17906582c784de24d69b55f0151e9db697e7641c8ec9ce4e54f6220048d7d",
+        "package.json": "c56ccc3c87a6617e4ee5e0469b8d62034d3389a83d91ae9d69c31c2a4727fc0e",
+        "src/gui.tsx": "248dc133eb96a43d022cb35a5d02ae3b0a7ebbfde1a3237b6beeba14b145ba8f"
+      },
+      "updated": "2026-12-01",
+      "verified": "2026-12-01"
+    },
     "scheduled-header-manager": {
       "applied": "2026-11-28T18:09:36+00:00",
       "note_sha256": "cb55b4185b065a11dd8e1a2d9057d722693991dec8bd77a0f14f902f98cd60eb",
