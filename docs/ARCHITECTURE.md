@@ -1,4 +1,4 @@
-# Scheduled architecture
+# Automations architecture
 
 This page maps what the plugin registers, how the two screens open, where the
 task data comes from, and what the tests cover. It is about the code as it is
@@ -21,12 +21,12 @@ built bundle.
 
 | Surface | Registration | Details |
 | --- | --- | --- |
-| Side panel | `ctx.add(Panel, …)`, id `main` | `region: "side"`, `width: 560`; one tab titled **Scheduled**; mobile menu entry: title Scheduled, order 45, kind menu, icon status |
-| Panel menu item | `ctx.add(MenuItem, …)`, menu `session.panel`, id `open` | Titled **Scheduled**; its `keybind` is the plugin's own command id, `${ctx.id}.open` |
-| Command | id `chats` | **Open scheduled chats for this session** — opens a task's chat, or a picker, or a toast when none are linked |
-| Command | id `open` | **Scheduled**, bound to `mod+shift+s` |
+| Side panel | `ctx.add(Panel, …)`, id `main` | `region: "side"`, `width: 560`; one tab titled **Automations** whose `label` draws the `clock` icon beside the name; mobile menu entry: title Automations, order 45, kind menu, icon clock |
+| Panel menu item | `ctx.add(MenuItem, …)`, menu `session.panel`, id `open` | Titled **Automations**, icon `clock`; its `keybind` is the plugin's own command id, `${ctx.id}.open` |
+| Command | id `chats` | **Open automation chats for this session** — opens a task's chat, or a picker, or a toast when none are linked |
+| Command | id `open` | **Automations**, bound to `mod+shift+s` |
 | Command | id `create` | **Schedule a task…**, slash name `schedule`, accepts arguments |
-| Slot | `session.header` | The **Scheduled** button: unread count and the running spinner |
+| Slot | `session.header` | The **Automations** button, icon `clock`: unread count and the running spinner |
 | Slot | `session.location.menu` | **Schedule a task…** — starts a new task with the composer text |
 
 There is **no Settings page**. The plugin's store is a plugin store, not a
@@ -110,7 +110,7 @@ engine's run-chat naming rule in `src/gui.tsx` rather than importing
   remove a chat it made.
 
 Delete removes a chat only when `owned` names that exact session. The older
-fallback ("lives in the Scheduled directory and its title equals the task name")
+fallback ("lives in the configured project directory and its title equals the task name")
 is gone: a same-titled user chat is not evidence of ownership and is kept, with
 the confirmation and toast naming the chat that stays.
 
@@ -133,7 +133,7 @@ claiming they were removed.
   records what the plugin registered. Tests then click the header button, mount
   the panel from its registration, drive stand-in selects and switches, and
   check the engine calls, store writes, toasts and rendered text. The suite
-  covers header entry, the scheduled-chats command, prompt preview and resize,
+  covers header entry, the automation-chats command, prompt preview and resize,
   details/runs, the Swarm node picker, row action menus and delete, the delete
   ownership guard and child-run cascade, the running spinner (engine status and
   the unknown fallback), and the session scope.

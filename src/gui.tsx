@@ -306,16 +306,16 @@ function destination(ctx: any, row: Row) {
   if (row.action.to?.subagent) return `New child each run (${row.action.to.subagent})`
   const target = targetSessionID(row)
   if (!target) return "No chat target"
-  const kind = target === row.sessionID && isScheduledDirectory(row.directory) ? "Scheduled project" : "Chat"
+  const kind = target === row.sessionID && isScheduledDirectory(row.directory) ? "Automations project" : "Chat"
   return `${kind} · ${chatTitle(ctx, row.server, target)}`
 }
 
 function listDestination(ctx: any, row: Row) {
   const label = destination(ctx, row)
-  const prefix = "Scheduled project · "
+  const prefix = "Automations project · "
   if (isScheduledDirectory(row.directory) && label.startsWith(prefix)) {
     const chat = label.slice(prefix.length)
-    return chat === row.name ? "Scheduled project" : chat
+    return chat === row.name ? "Automations project" : chat
   }
   return label
 }
@@ -333,7 +333,7 @@ const RUN_CLOCK_SLACK_MS = 2_000
 // A `{ subagent }` task's chat is created per run by the engine, which derives its
 // id from the automation id and run number and marks those chats with the
 // `ses_aut_` prefix (Automation.runSessionID / isRunSession in @opencode/schema
-// 2.3.2). The GUI bundle may not import @opencode/schema, so the rule is repeated
+// 2.4.3). The GUI bundle may not import @opencode/schema, so the rule is repeated
 // here; `docs/ARCHITECTURE.md` records where it comes from.
 const RUN_SESSION_PREFIX = "ses_aut_"
 
@@ -514,8 +514,8 @@ function createMonitor(ctx: any) {
   }
 
   // A task may delete only the chat it recorded creating. A same-titled chat in
-  // the Scheduled folder is not evidence: the folder and a name are not an
-  // ownership record, and a name collision there is easy.
+  // the configured project folder is not evidence: the folder and a name are not
+  // an ownership record, and a name collision there is easy.
   const ownsChat = (row: Row) => {
     const target = targetSessionID(row)
     return !!target && readState(ctx).owned[row.key] === target
@@ -595,13 +595,13 @@ function createMonitor(ctx: any) {
   const runningLabel = () => {
     const active = runningRows()
     if (active.length === 1) return `${active[0].name} is running`
-    if (active.length > 1) return `${active.length} scheduled tasks are running`
+    if (active.length > 1) return `${active.length} automations are running`
     const due = dueRows()
     if (due.length === 1) return `${due[0].name} is due`
-    if (due.length > 1) return `${due.length} scheduled tasks are due`
+    if (due.length > 1) return `${due.length} automations are due`
     const unknown = unknownRows()
     if (unknown.length === 1) return `${unknown[0].name}: run status unknown`
-    if (unknown.length > 1) return `${unknown.length} scheduled tasks: run status unknown`
+    if (unknown.length > 1) return `${unknown.length} automations: run status unknown`
     return ""
   }
 
@@ -865,7 +865,7 @@ async function deleteTask(ctx: any, monitor: Monitor, row: Row) {
   const keepChat = sessionID ? chatTitle(ctx, row.server, sessionID) : ""
   const runCount = runChats?.length ?? 0
   const ok = await ctx.dialogs.confirm({
-    title: "Delete scheduled task?",
+    title: "Delete automation?",
     description: !child && !sessionID
       ? `“${row.name}” will stop and be removed.`
       : owned && shared
@@ -907,7 +907,7 @@ async function deleteTask(ctx: any, monitor: Monitor, row: Row) {
   }
   ctx.toast.show({
     variant: "success",
-    title: "Scheduled task deleted",
+    title: "Automation deleted",
     description: !child && !sessionID
       ? "The task was removed."
       : owned && shared
@@ -936,7 +936,7 @@ function createRemover(ctx: any, monitor: Monitor) {
       if (!(await deleteTask(ctx, monitor, row))) return
       await monitor.refresh()
     } catch (error) {
-      ctx.toast.show({ variant: "error", title: "Scheduled task failed", description: errorMessage(error) })
+      ctx.toast.show({ variant: "error", title: "Automation failed", description: errorMessage(error) })
     } finally {
       setBusy(false)
     }
@@ -973,7 +973,7 @@ function RowButton(props: {
       }
       await props.monitor.refresh()
     } catch (error) {
-      props.ctx.toast.show({ variant: "error", title: "Scheduled task failed", description: errorMessage(error) })
+      props.ctx.toast.show({ variant: "error", title: "Automation failed", description: errorMessage(error) })
     } finally {
       setBusy(false)
     }
@@ -1226,7 +1226,7 @@ function Detail(props: {
       await action()
       await props.monitor.refresh()
     } catch (error) {
-      props.ctx.toast.show({ variant: "error", title: "Scheduled task failed", description: errorMessage(error) })
+      props.ctx.toast.show({ variant: "error", title: "Automation failed", description: errorMessage(error) })
     } finally {
       setBusy(false)
     }
@@ -1489,7 +1489,7 @@ function PromptPreview(props: { ctx: any; prompt: string }) {
   const actualHeight = () => content.getBoundingClientRect().height || visibleHeight()
 
   return (
-    <section aria-label="Scheduled prompt" style={{ "padding-bottom": "12px", "min-width": 0 }}>
+    <section aria-label="Automation prompt" style={{ "padding-bottom": "12px", "min-width": 0 }}>
       <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between", color: muted, "font-size": "11px", "padding-bottom": "4px" }}>
         <span>Prompt</span>
         <props.ctx.ui.IconButton
@@ -1520,7 +1520,7 @@ function PromptPreview(props: { ctx: any; prompt: string }) {
       <div
         class="sched-prompt-resize"
         role="separator"
-        aria-label="Resize scheduled prompt"
+        aria-label="Resize automation prompt"
         aria-orientation="horizontal"
         aria-valuemin={minHeight()}
         aria-valuemax={heightLimit()}
@@ -1721,7 +1721,7 @@ function ScheduledForm(props: {
       { value: "child", label: "New child chat each run" },
     ]
     if (source) return [currentOption, ...rest]
-    const newOption = { value: "new", label: "New session in Scheduled project" }
+    const newOption = { value: "new", label: "New session in Automations project" }
     return props.preferCurrent ? [currentOption, newOption, ...rest] : [newOption, currentOption, ...rest]
   }
   const initialTrigger = source?.trigger
@@ -1852,7 +1852,7 @@ function ScheduledForm(props: {
     const wantsNewSession = targetMode() === "new" && !seed()
     const active = wantsNewSession ? undefined : current()
     if (!wantsNewSession && !active) {
-      setError("Open a chat first, or choose a new session in the Scheduled project.")
+      setError("Open a chat first, or choose a new session in the Automations project.")
       return
     }
     const desiredName = name().trim()
@@ -1936,7 +1936,7 @@ function ScheduledForm(props: {
         if (!server) throw new Error(remote ? `${remote.name} is not connected.` : "The local OpenCode server is not connected.")
         const directory = newDirectory()
         if (!directory) {
-          throw new Error(remote ? `Choose a project on ${remote.name}.` : "Set the Scheduled project directory in the plugin options.")
+          throw new Error(remote ? `Choose a project on ${remote.name}.` : "Set the Automations project directory in the plugin options.")
         }
         // On another node the local chat's model may not exist: use the node's listed choice or its default.
         const inheritedModel = remote ? undefined : templateInfo()?.model
@@ -1955,13 +1955,13 @@ function ScheduledForm(props: {
         sessionID = session.id
         action.to = { session: session.id }
 
-        // A remote node's project keeps its own name; only the local Scheduled project is named "Scheduled".
+        // A remote node's project keeps its own name; only the local Automations project is named "Automations".
         if (remote) swarm()?.track(server.id, session.id, desiredName)
         else try {
           const projects = await server.client.project.list()
           const project = projects.find((item: any) => item.id === session.projectID)
-          if (project && project.name !== "Scheduled") {
-            await server.client.project.update({ projectID: session.projectID, name: "Scheduled" })
+          if (project && project.name !== "Automations") {
+            await server.client.project.update({ projectID: session.projectID, name: "Automations" })
           }
         } catch {
           // The project can already exist or be renamed later; the task still works.
@@ -2024,11 +2024,11 @@ function ScheduledForm(props: {
       await props.monitor.refresh()
       props.ctx.toast.show({
         variant: "success",
-        title: props.row ? "Scheduled task updated" : "Scheduled task created",
+        title: props.row ? "Automation updated" : "Automation created",
         description: wantsNewSession
           ? remoteNode()
             ? `${created.name} · new session on ${remoteNode()!.name}`
-            : `${created.name} · new session in Scheduled`
+            : `${created.name} · new session in Automations`
           : created.name,
       })
       props.onDone(created, server.id)
@@ -2067,7 +2067,7 @@ function ScheduledForm(props: {
             "white-space": "nowrap",
           }}
         >
-          {props.row ? "Edit scheduled task" : props.clone ? "Duplicate scheduled task" : "New scheduled task"}
+          {props.row ? "Edit automation" : props.clone ? "Duplicate automation" : "New automation"}
         </span>
       </HeaderBar>
 
@@ -2089,7 +2089,7 @@ function ScheduledForm(props: {
           : targetMode() === "new"
           ? getScheduledDirectory()
             ? `Tied to: a new session in ${getScheduledDirectory()}`
-            : "Tied to: set the Scheduled project directory in the plugin options."
+            : "Tied to: set the Automations project directory in the plugin options."
           : current()
             ? `Tied to: ${chatTitle(props.ctx, current().server.id, current().id)}`
             : "Open a chat to schedule work."}
@@ -2195,7 +2195,7 @@ function ScheduledForm(props: {
             <div style={{ color: muted, "font-size": "11px", "font-weight": 440, "line-height": "16px", "grid-column": "1 / -1" }}>
               {remoteNode()
                 ? `Each task gets its own chat in the chosen project on ${remoteNode()!.name}. Its runs appear there, and the dashboard links to it.`
-                : "Each task gets its own chat in the Scheduled project. Its runs appear there, and the dashboard links to it."}
+                : "Each task gets its own chat in the Automations project. Its runs appear there, and the dashboard links to it."}
             </div>
           </Show>
           <Show when={targetMode() === "other"}>
@@ -2588,8 +2588,8 @@ function ScheduledPanel(props: {
                         }
                       >
                         <EmptyState
-                          title="No scheduled tasks yet"
-                          description="Create a prompt that runs on its own schedule in the Scheduled project."
+                          title="No automations yet"
+                          description="Create a prompt that runs on its own schedule in the Automations project."
                         >
                           <props.ctx.ui.Button size="small" icon="plus" onClick={() => startCreate()}>
                             New task
@@ -2795,10 +2795,10 @@ function ScheduledDialog(props: {
               </Show>
               <Show when={!props.monitor.loading() && filtered().length === 0}>
                 <EmptyState
-                  title={props.monitor.rows().length === 0 ? "No scheduled tasks yet" : "Nothing matches this filter"}
+                  title={props.monitor.rows().length === 0 ? "No automations yet" : "Nothing matches this filter"}
                   description={
                     props.monitor.rows().length === 0
-                      ? "Create one in the Scheduled project."
+                      ? "Create one in the Automations project."
                       : "Try another filter or clear the search."
                   }
                 />
@@ -2824,7 +2824,7 @@ function ScheduledDialog(props: {
           <div style={{ flex: 1, "min-width": 0, "min-height": 0, display: "flex", "flex-direction": "column", overflow: "hidden", border: `0.5px solid ${border}`, "border-radius": "var(--radius-lg, 8px)", background: base }}>
             <Show
               when={selectedRow()}
-              fallback={<EmptyState title="No task selected" description="Select a scheduled task from the list." />}
+              fallback={<EmptyState title="No task selected" description="Select an automation from the list." />}
             >
               {(row) => (
                 <Detail
@@ -2869,7 +2869,7 @@ function ScheduledDialog(props: {
 
   return (
     <props.ctx.ui.Dialog
-      title="Scheduled"
+      title="Automations"
       description="Chat-tied prompts that run on the OpenCode automations engine."
       size="x-large"
       footer={
@@ -2936,16 +2936,16 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     const chats = scheduledChatsFor(monitor.rows(), session)
     if (chats.length === 0) {
       ctx.toast.show({
-        title: "No scheduled chats for this session",
-        description: "Tasks that run in this chat show here. Open Scheduled from the chat header, the panel menu, or the command palette.",
+        title: "No automation chats for this session",
+        description: "Tasks that run in this chat show here. Open Automations from the chat header, the panel menu, or the command palette.",
       })
       return
     }
     let row = chats[0]
     if (chats.length > 1) {
       const picked = await ctx.dialogs.select<string>({
-        title: "Scheduled chats",
-        placeholder: "Search scheduled chats",
+        title: "Automation chats",
+        placeholder: "Search automation chats",
         options: chats.map((item) => ({
           title: item.name,
           value: item.key,
@@ -2966,13 +2966,25 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     monitor.markSeen([row.key])
   }
 
-  const panelTab: any = { id: "main", title: "Scheduled", closable: "compact" }
+  // The tab matches the app's native Automations entry: a clock icon beside the
+  // name. `title` stays the accessible name; the label only draws the trigger.
+  const panelTab: any = {
+    id: "main",
+    title: "Automations",
+    closable: "compact",
+    label: () => (
+      <span style={{ display: "inline-flex", "align-items": "center", gap: "4px", "min-width": 0 }}>
+        <ctx.ui.Icon name="clock" size="small" />
+        <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>Automations</span>
+      </span>
+    ),
+  }
 
   ctx.add(Panel, {
     id: "main",
     region: "side",
     width: 560,
-    mobile: { title: "Scheduled", order: 45, kind: "menu", icon: "status" },
+    mobile: { title: "Automations", order: 45, kind: "menu", icon: "clock" },
     list: (input: any) => (input.open.includes("main") ? [panelTab] : []),
     render: (panelProps) => (
       <ScheduledPanel
@@ -2991,10 +3003,10 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     return {
       menu: "session.panel",
       id: "open",
-      title: "Scheduled",
-      description: "Cron, interval and one-shot tasks",
+      title: "Automations",
+      description: "Cron, interval and one-shot automations",
       order: 30,
-      icon: "status",
+      icon: "clock",
       keybind: `${ctx.id}.open`,
       opened,
       run: () => open(),
@@ -3003,10 +3015,10 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   ctx.add(Command, (): any => ({
     id: "chats",
-    title: "Open scheduled chats for this session",
-    description: "Go to a scheduled task’s chat without opening the manager",
+    title: "Open automation chats for this session",
+    description: "Go to an automation’s chat without opening the manager",
     keywords: "automation scheduled chat picker",
-    group: "Scheduled",
+    group: "Automations",
     section: "session",
     run: () => {
       const session = ctx.sessions.current()
@@ -3016,10 +3028,10 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   ctx.add(Command, (): any => ({
     id: "open",
-    title: "Scheduled",
-    description: "Open scheduled tasks",
+    title: "Automations",
+    description: "Open automations",
     keywords: "automation schedule cron recurring job",
-    group: "Scheduled",
+    group: "Automations",
     section: "session",
     bind: "mod+shift+s",
     run: () => open(),
@@ -3028,9 +3040,9 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   ctx.add(Command, (): any => ({
     id: "create",
     title: "Schedule a task…",
-    description: "Create a recurring prompt in the Scheduled project",
+    description: "Create a recurring prompt in the Automations project",
     keywords: "automation schedule cron recurring",
-    group: "Scheduled",
+    group: "Automations",
     section: "session",
     slash: { name: "schedule", arguments: true },
     run: (input?: string) => {
@@ -3047,13 +3059,13 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       <ctx.ui.Button
         size="small"
         variant="ghost-muted"
-        icon={monitor.running() ? undefined : "status"}
+        icon={monitor.running() ? undefined : "clock"}
         onClick={() => open(undefined, input.session)}
       >
         <Show when={monitor.running()}>
           <ctx.ui.Loader size="small" />
         </Show>
-        {monitor.unread() > 0 ? `Scheduled (${monitor.unread()})` : "Scheduled"}
+        {monitor.unread() > 0 ? `Automations (${monitor.unread()})` : "Automations"}
       </ctx.ui.Button>
     ),
   })
@@ -3063,7 +3075,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     render: (input: any) => (
       <ctx.ui.MenuItem
         label="Schedule a task…"
-        icon="status"
+        icon="clock"
         onSelect={() => {
           const composerText = ctx.screen.current()?.composer?.text?.()
           open({ mode: "create", prompt: composerText || "", session: input.session })

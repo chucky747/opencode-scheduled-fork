@@ -2,9 +2,9 @@
   <img src="assets/splice.png" width="224" height="224" alt="Splice, the house mascot: an ink-drawn cyborg with a cable braid and red accents">
 </p>
 
-<h1 align="center">OpenCode Scheduled</h1>
+<h1 align="center">OpenCode Automations</h1>
 
-<p align="center">Cron, interval and one-shot tasks for OpenCode Desktop.</p>
+<p align="center">Cron, interval and one-shot automations for OpenCode Desktop.</p>
 
 <p align="center">
   <a href="#installation">Installation</a> ·
@@ -14,18 +14,18 @@
 
 ---
 
-A GUI plugin for **OpenCode Desktop** that adds a docked **Scheduled** side
-panel for cron, interval, and one-shot tasks. This build targets the 2.3.2 GUI
+A GUI plugin for **OpenCode Desktop** that adds a docked **Automations** side
+panel for cron, interval, and one-shot tasks. This build targets the 2.4.3 GUI
 plugin packages. It wraps OpenCode's native `experimental.automations` engine;
 the plugin does not run its own scheduler and does not patch `app.asar`.
 
 ## Features
 
-- **Scheduled** in the chat header opens the manager even when the current chat
-  has no tasks. The **Scheduled** command in the palette, its `Ctrl+Shift+S`
+- **Automations** in the chat header opens the manager even when the current chat
+  has no tasks. The **Automations** command in the palette, its `Ctrl+Shift+S`
   keybinding, and the panel menu open it too; **Schedule a task…** in the chat's
   location menu and `/schedule` start a new task.
-  **Open scheduled chats for this session** in the command palette opens the
+  **Open automation chats for this session** in the command palette opens the
   only linked chat, shows a picker for several, or shows a short hint if none
   are linked.
 - Docked side panel in the session's side region. A dialog is used only as a
@@ -38,10 +38,10 @@ the plugin does not run its own scheduler and does not patch `app.asar`.
   switch.
 - Once, interval, and cron triggers with an explicit timezone.
 - **One chat per task**: unless a task targets the current chat, each new task
-  gets its own session in the configured Scheduled project.
+  gets its own session in the configured Automations project.
 - **This session** as a target for a task. It is preselected when the docked
   panel's scope switch is on (it starts on) or when `/schedule` runs in a chat;
-  otherwise a new task targets a new chat in the Scheduled project.
+  otherwise a new task targets a new chat in the Automations project.
 - **Model picker** when creating a task chat, defaulting to the creating chat's
   model.
 - **Run task** in the task screen header starts the prompt immediately, with the
@@ -69,7 +69,7 @@ the plugin does not run its own scheduler and does not patch `app.asar`.
   task's chat only when the plugin's store records that it created that chat for
   the task, and no other task uses it; a task added to an existing chat never
   deletes it, and neither does a same-titled chat that merely lives in the
-  Scheduled folder. The confirmation and toast name the chat that stays.
+  configured project folder. The confirmation and toast name the chat that stays.
 - Deleting a **new child each run** task removes that task's per-run chats too,
   after the confirmation names how many there are. The chat the task was created
   from is not one of them; a run chat still working is kept.
@@ -90,10 +90,10 @@ the plugin does not run its own scheduler and does not patch `app.asar`.
 
 ## Requirements
 
-- OpenCode Desktop with the GUI plugin API. This build targets the 2.3.2 plugin
+- OpenCode Desktop with the GUI plugin API. This build targets the 2.4.3 plugin
   packages.
 - `experimental.automations: true` in the OpenCode config.
-- A local directory for the Scheduled project, when a task gets its own chat
+- A local directory for the Automations project, when a task gets its own chat
   there. The plugin creates sessions there, but does not create the directory
   itself.
 
@@ -124,7 +124,7 @@ Register it and enable the automation engine in `opencode.json`:
     {
       "package": "./plugins/scheduled",
       "options": {
-        "directory": "~/Scheduled"
+        "directory": "~/Automations"
       }
     }
   ],
@@ -134,17 +134,22 @@ Register it and enable the automation engine in `opencode.json`:
 }
 ```
 
-`options.directory` accepts a portable path. Use `~/Scheduled`, `~\Scheduled`,
-`%USERPROFILE%\Scheduled`, or `$HOME/Scheduled`; an absolute path also works. A
-leading `~` becomes the server user's home directory, `%NAME%`, `$NAME`, and
-`${NAME}` become environment values (case-insensitive on Windows, unknown
-variables left as written), and the result is resolved and normalized to forward
-slashes. A relative value is resolved from the server's working directory.
+`options.directory` accepts a portable path. Use `~/Automations`,
+`~\Automations`, `%USERPROFILE%\Automations`, or `$HOME/Automations`; an absolute
+path also works. A leading `~` becomes the server user's home directory,
+`%NAME%`, `$NAME`, and `${NAME}` become environment values (case-insensitive on
+Windows, unknown variables left as written), and the result is resolved and
+normalized to forward slashes. A relative value is resolved from the server's
+working directory. An existing install keeps whatever directory it already
+configured (`~/Scheduled` for the original setup); renaming the product does not
+move it.
 
 The value is expanded by the plugin's server half over plugin RPC, because the
 window half has no home directory or environment of its own. Create the folder
 and register it as a project in the app (**Settings → Projects → Add project**);
-the plugin creates sessions there and names the project **Scheduled**.
+the plugin creates sessions there and names the project **Automations**. A
+project the plugin previously named **Scheduled** is renamed the next time it
+creates a task chat there.
 
 Reload OpenCode:
 
@@ -152,16 +157,16 @@ Reload OpenCode:
 & "$env:LOCALAPPDATA\Programs\ai.opencode.desktop\resources\opencode-cli.exe" reload
 ```
 
-After the reload, the **Scheduled** button appears in the chat header and
-**Scheduled** appears in the panel menu. The plugin adds no Settings page.
+After the reload, the **Automations** button appears in the chat header and
+**Automations** appears in the panel menu. The plugin adds no Settings page.
 
 ## Usage
 
 1. Open a chat.
-2. Click **Scheduled** in the chat header to open the manager. Use the
-   **Scheduled** palette command or `Ctrl+Shift+S` for the same view. Use
+2. Click **Automations** in the chat header to open the manager. Use the
+   **Automations** palette command or `Ctrl+Shift+S` for the same view. Use
    **Schedule a task…** in the chat's location menu or `/schedule` to start
-   creating a task. For direct chat navigation, use **Open scheduled chats for
+   creating a task. For direct chat navigation, use **Open automation chats for
    this session** in the command palette.
 3. Choose **New task**, enter a name and prompt, pick the target and model, and
    choose a schedule. **This session** sends the task to the chat you are in; it
@@ -186,8 +191,8 @@ When the Swarm plugin is installed and active (it provides the
 `opencode-swarm.nodes` contract, version 1), the create form's **New session**
 choice gets a **Run on** picker:
 
-- **This machine** (default) keeps today's behavior: a new chat in the Scheduled
-  project on this computer.
+- **This machine** (default) keeps today's behavior: a new chat in the
+  Automations project on this computer.
 - **Another node** asks for a **Project on <node>**. The task chat and the
   automation are created through that server's own connection, so the task runs
   on that node's automation engine, also while this app is closed. Its project
@@ -195,7 +200,7 @@ choice gets a **Run on** picker:
 - A node without `experimental.automations` shows **Enable
   experimental.automations on <node>.** and the task cannot be created there.
 
-Scheduled defines its own copy of the contract token and does not import or
+Automations defines its own copy of the contract token and does not import or
 require Swarm. Without Swarm the form looks and works exactly as before. Tasks on
 other connected servers already appear in the task list.
 
@@ -216,7 +221,7 @@ npx --yes bun run build
 ## Limits
 
 - The GUI plugin API has no top-level sidebar registry. Entry points are the chat
-  header button, the panel menu, the **Scheduled** palette command and its
+  header button, the panel menu, the **Automations** palette command and its
   keybinding, the mobile menu entry, and the chat's location menu
   (**Schedule a task…**, which starts a new task). The plugin adds no Settings
   page and cannot add a row beside **Projects**.
@@ -232,7 +237,7 @@ npx --yes bun run build
   Run count still resets.
 - Chat ownership is remembered in the plugin's local store on this machine. A
   chat is deleted only when that record names it; without the record the chat is
-  kept, even when it sits in the Scheduled project directory under the task's
+  kept, even when it sits in the Automations project directory under the task's
   name. On another machine, or after that store is cleared, delete therefore
   keeps every chat.
 - The server exposes only the last run. **Recent runs** is a local history

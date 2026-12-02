@@ -17,7 +17,7 @@ const matchWindow = 15_000
 export const hasRunDestination = (entry: RunHistoryEntry) =>
   !!entry.sessionID && !!entry.prompt?.trim() && (entry.outcome === "fired" || entry.outcome === "late")
 
-// The 2.3.2 automation API exposes a run time and delivery outcome, not a
+// The 2.4.3 automation API exposes a run time and delivery outcome, not a
 // message ID. Only preview an unambiguous prompt near that delivery; never
 // show an entire shared destination or an older run with no saved destination.
 export function messagesForRun<T extends Message>(

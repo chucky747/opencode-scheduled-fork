@@ -1,4 +1,4 @@
-// Header navigation and manager rendering harness for the real Scheduled bundle.
+// Header navigation and manager rendering harness for the real Automations bundle.
 //
 // The Desktop never mounts GUI plugins headlessly, so this test loads
 // `dist/gui-experimental.cjs` into a happy-dom window with a stub host. Run it
@@ -75,6 +75,8 @@ function ui() {
     Button(props) {
       const node = el("button", { type: "button", "data-variant": props.variant ?? "neutral" }, props.children)
       node.disabled = Boolean(props.disabled || props.busy)
+      // The host draws the button's leading icon; keep the name for icon assertions.
+      if (props.icon !== undefined) node.setAttribute("data-icon", props.icon)
       if (props.onClick) node.addEventListener("click", event => { if (!node.disabled) props.onClick(event) })
       return node
     },
@@ -403,7 +405,7 @@ function createHarness(options = {}) {
 let current
 afterEach(() => current?.dispose())
 
-describe("W6 Scheduled header manager launch (harness, no real app)", () => {
+describe("W6 Automations header manager launch (harness, no real app)", () => {
   test.each([
     ["zero", []],
     ["one", [row("auto_1", "Morning brief")]],
@@ -414,7 +416,8 @@ describe("W6 Scheduled header manager launch (harness, no real app)", () => {
   ])("the header opens the manager with %s matching tasks", async (_count, rows) => {
     current = createHarness({ rows })
     const button = await current.clickHeader()
-    expect(button.textContent.trim()).toBe("Scheduled")
+    expect(button.textContent.trim()).toBe("Automations")
+    expect(button.getAttribute("data-icon")).toBe("clock")
     expect(current.layouts).toEqual([{ key: "opencode-scheduled:main", session: current.session }])
     expect(current.toasts).toEqual([])
     expect(current.tabs).toEqual([])
@@ -441,7 +444,7 @@ describe("W6 Scheduled header manager launch (harness, no real app)", () => {
     current = createHarness({ rows: [] })
     await current.settle()
     await current.chatCommand().run()
-    expect(current.toasts.map(toast => toast.title)).toContain("No scheduled chats for this session")
+    expect(current.toasts.map(toast => toast.title)).toContain("No automation chats for this session")
     expect(current.tabs).toEqual([])
     expect(current.layouts).toEqual([])
   })
@@ -465,8 +468,8 @@ describe("W6 Scheduled header manager launch (harness, no real app)", () => {
     await current.settle()
     await current.chatCommand().run()
     expect(current.selections).toHaveLength(1)
-    expect(current.selections[0].title).toBe("Scheduled chats")
-    expect(current.selections[0].placeholder).toBe("Search scheduled chats")
+    expect(current.selections[0].title).toBe("Automation chats")
+    expect(current.selections[0].placeholder).toBe("Search automation chats")
     expect(current.selections[0].options.map(option => [option.title, option.value])).toEqual([
       ["New task", "sidecar\u0000auto_new"],
       ["Old task", "sidecar\u0000auto_old"],
@@ -523,9 +526,38 @@ describe("W6 Scheduled header manager launch (harness, no real app)", () => {
     expect(current.document.querySelector("aside")).toBeNull()
   })
 
+  // Owner request 2026-12-01: the product is named Automations and matches the
+  // app's native Automations entry, whose icon is "clock" (Desktop 2.4.3).
+  test("every icon-bearing surface and the tab label carry the native clock", async () => {
+    current = createHarness({ rows: [] })
+    const panel = current.registrations.panels.find(item => item.id === "main")
+    expect(panel.mobile).toEqual({ title: "Automations", order: 45, kind: "menu", icon: "clock" })
+    const menu = current.menuItem()
+    expect(menu.title).toBe("Automations")
+    expect(menu.icon).toBe("clock")
+    expect(current.command().title).toBe("Automations")
+    expect(current.command().group).toBe("Automations")
+    expect(current.chatCommand().group).toBe("Automations")
+
+    const [tab] = panel.list({ open: ["main"] })
+    // The key and id stay the plugin's own; only the visible name changes.
+    expect(tab.id).toBe("main")
+    expect(tab.title).toBe("Automations")
+    expect(typeof tab.label).toBe("function")
+    const container = current.document.createElement("div")
+    current.document.body.appendChild(container)
+    const dispose = solidWeb.render(
+      () => tab.label({ active: true, preview: false, session: current.session }),
+      container,
+    )
+    expect(container.querySelector('[data-icon="clock"]')).not.toBeNull()
+    expect(container.textContent).toContain("Automations")
+    dispose()
+  })
+
 })
 
-describe("Scheduled manager chat metadata (harness, no real app)", () => {
+describe("Automations manager chat metadata (harness, no real app)", () => {
   const taskName = "W2-W6 live checks (1am, this chat)"
   const targetTitle = "Agent framework and memory plan review"
   const owner = { id: "ses_owner", server: { id: "sidecar" } }
@@ -613,7 +645,7 @@ describe("Scheduled manager chat metadata (harness, no real app)", () => {
   })
 })
 
-describe("Scheduled prompt preview (built bundle)", () => {
+describe("Automation prompt preview (built bundle)", () => {
   const prompt = "# Morning checks\n\n- Open the report\n- Review **changes**"
 
   async function preview() {
@@ -622,7 +654,7 @@ describe("Scheduled prompt preview (built bundle)", () => {
     const panel = current.mountPanel(session)
     await current.settle()
     panel.querySelector(".sched-row").click()
-    return panel.querySelector('section[aria-label="Scheduled prompt"]')
+    return panel.querySelector('section[aria-label="Automation prompt"]')
   }
 
   test("defaults to rendered Markdown and toggles the same text to raw source and back", async () => {
@@ -700,7 +732,7 @@ test("task details open first and Runs previews only the selected run", async ()
   const tabs = [...panel.querySelectorAll('[role="tab"]')]
   expect(tabs.map(tab => tab.textContent.trim())).toEqual(["Details", "Runs"])
   expect(tabs[0].getAttribute("aria-selected")).toBe("true")
-  const promptPane = panel.querySelector('[aria-label="Scheduled prompt"]')
+  const promptPane = panel.querySelector('[aria-label="Automation prompt"]')
   expect(promptPane.closest("[hidden]")).toBeNull()
   expect(synced).toEqual([])
   tabs[1].click()
@@ -873,7 +905,7 @@ describe("SX1 Swarm node picker (harness, no real app)", () => {
 // The task screen's overflow menu had Delete, but a user who stayed in the list
 // had no task actions at all. Each row now carries the same menu (the Kanban
 // card pattern), and both menus run one delete routine.
-describe("Scheduled task actions in each task row (built bundle)", () => {
+describe("Automation task actions in each task row (built bundle)", () => {
   const session = { id: "ses_this", server: { id: "sidecar" } }
   // A chat the plugin created for the task: the ownership store keys by row.
   const ownedChat = { "sidecar\u0000auto_1": "ses_this" }
@@ -954,7 +986,7 @@ describe("Scheduled task actions in each task row (built bundle)", () => {
     expect(current.calls.sessionRemove).toEqual([])
     expect(current.toasts).toEqual([])
     expect(rowConfirmation).toEqual({
-      title: "Delete scheduled task?",
+      title: "Delete automation?",
       description: "“Morning brief” will stop and be removed, together with its chat and messages.",
       confirm: "Delete",
       danger: true,
@@ -985,7 +1017,7 @@ describe("Scheduled task actions in each task row (built bundle)", () => {
     expect(current.closedTabs).toEqual(["tab-1"])
     expect(current.toasts.at(-1)).toEqual({
       variant: "success",
-      title: "Scheduled task deleted",
+      title: "Automation deleted",
       description: "The task and its chat were removed.",
     })
     expect(panel.querySelectorAll(".sched-row")).toHaveLength(0)
@@ -1029,7 +1061,7 @@ describe("Scheduled task actions in each task row (built bundle)", () => {
     expect(current.calls.sessionRemove).toEqual([{ sessionID: "ses_this" }])
     expect(current.toasts).toEqual([{
       variant: "success",
-      title: "Scheduled task deleted",
+      title: "Automation deleted",
       description: "The task and its chat were removed.",
     }])
   })
@@ -1065,7 +1097,7 @@ describe("Scheduled task actions in each task row (built bundle)", () => {
 // Owner report 2026-11-24: "scheduled keeps spinning even when there is no task actively
 // running." The header spun whenever any task's chat was busy, including a chat the user
 // was working in that a task had been added to. Only a turn the task's own run started counts.
-describe("Scheduled spinner only while a task runs (built bundle)", () => {
+describe("Automations spinner only while a task runs (built bundle)", () => {
   const session = { id: "ses_this", server: { id: "sidecar" } }
 
   async function headerWith(rows, chatTimes) {
@@ -1090,7 +1122,7 @@ describe("Scheduled spinner only while a task runs (built bundle)", () => {
       { ses_this: { updated: now, busy: now - 5_000, idle: now - 600_000 } },
     )
     expect(spinning(header)).toBe(false)
-    expect(header.textContent).toContain("Scheduled")
+    expect(header.textContent).toContain("Automations")
   })
 
   test("a chat busy with the task's own run spins", async () => {
@@ -1141,7 +1173,7 @@ describe("Scheduled spinner only while a task runs (built bundle)", () => {
 
 // Owner request 2026-11-26: the panel's "This session" switch starts on, so the
 // docked panel opens showing only the tasks for the chat it is docked in.
-describe("Scheduled panel opens scoped to this session (built bundle)", () => {
+describe("Automations panel opens scoped to this session (built bundle)", () => {
   const session = { id: "ses_this", server: { id: "sidecar" } }
   const other = { id: "ses_other_chat", server: { id: "sidecar" } }
   const taskRows = () => [
@@ -1236,7 +1268,7 @@ function childRow(id, name, options = {}) {
   }
 }
 
-describe("Scheduled delete only removes a chat it can prove it owns (built bundle)", () => {
+describe("Automations delete only removes a chat it can prove it owns (built bundle)", () => {
   const session = { id: "ses_this", server: { id: "sidecar" } }
   // The directory option is what makes isScheduledDirectory true, the condition
   // the old fallback keyed on.
@@ -1313,7 +1345,7 @@ describe("Scheduled delete only removes a chat it can prove it owns (built bundl
   })
 })
 
-describe("Scheduled spinner reads the engine run status, not the chat store (built bundle)", () => {
+describe("Automations spinner reads the engine run status, not the chat store (built bundle)", () => {
   const session = { id: "ses_this", server: { id: "sidecar" } }
 
   async function mountHeader(options) {
