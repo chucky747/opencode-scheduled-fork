@@ -89,7 +89,7 @@ function ui() {
       if (props.onClick) node.addEventListener("click", props.onClick)
       return node
     },
-    Tooltip: props => el("span", {}, props.children),
+    Tooltip: props => { const node = el("span"); solidWeb.insert(node, () => props.children); return node },
     Menu(props) {
       const node = el("span", { "aria-label": props.label })
       const render = entries => entries.map(item => {
@@ -180,7 +180,7 @@ function createHarness(options = {}) {
   }
 
   const state = {
-    value: { seen: "{}", history: JSON.stringify(options.history ?? {}), owned: JSON.stringify(options.owned ?? {}) },
+    value: { seen: JSON.stringify(options.seen ?? {}), history: JSON.stringify(options.history ?? {}), owned: JSON.stringify(options.owned ?? {}) },
     update(receiver) {
       const draft = structuredClone(this.value)
       receiver(draft)
@@ -416,7 +416,8 @@ describe("W6 Automations header manager launch (harness, no real app)", () => {
   ])("the header opens the manager with %s matching tasks", async (_count, rows) => {
     current = createHarness({ rows })
     const button = await current.clickHeader()
-    expect(button.textContent.trim()).toBe("Automations")
+    expect(button.textContent.trim()).toBe("")
+    expect(button.getAttribute("aria-label")).toBe("Automations")
     expect(button.getAttribute("data-icon")).toBe("clock")
     expect(current.layouts).toEqual([{ key: "opencode-scheduled:main", session: current.session }])
     expect(current.toasts).toEqual([])
@@ -1115,6 +1116,24 @@ describe("Automations spinner only while a task runs (built bundle)", () => {
   }
   const spinning = container => container.querySelector('[role="progressbar"]') !== null
 
+  test("the header count shows a run nobody has looked at, then clears", async () => {
+    const ran = row("auto_1", "Morning brief", { lastRunAt: Date.now() - 3_600_000 })
+    current = createHarness({ session, rows: [ran], seen: { auto_1: ran.lastRunAt - 1 } })
+    await current.settle(80)
+    const container = current.document.createElement("div")
+    current.document.body.appendChild(container)
+    const unmount = solidWeb.render(() => current.headerSlot().render({ session }), container)
+    const dispose = current.dispose.bind(current)
+    current.dispose = () => { unmount(); dispose() }
+    const count = () => container.querySelector("[data-header-count]")?.textContent
+    expect(count()).toBe("1")
+    expect(container.textContent).toContain("Automations (1)")
+    current.mountPanel(session)
+    await current.settle(80)
+    expect(count()).toBeUndefined()
+    expect(container.querySelector("button").getAttribute("aria-label")).toBe("Automations")
+  })
+
   test("a busy chat the user is working in does not spin for an old run", async () => {
     const now = Date.now()
     const header = await headerWith(
@@ -1122,7 +1141,7 @@ describe("Automations spinner only while a task runs (built bundle)", () => {
       { ses_this: { updated: now, busy: now - 5_000, idle: now - 600_000 } },
     )
     expect(spinning(header)).toBe(false)
-    expect(header.textContent).toContain("Automations")
+    expect(header.querySelector("button").getAttribute("aria-label")).toBe("Automations")
   })
 
   test("a chat busy with the task's own run spins", async () => {

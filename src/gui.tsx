@@ -3055,19 +3055,28 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   ctx.add(Slot, {
     at: "session.header",
     order: 20,
-    render: (input) => (
-      <ctx.ui.Button
-        size="small"
-        variant="ghost-muted"
-        icon={monitor.running() ? undefined : "clock"}
-        onClick={() => open(undefined, input.session)}
-      >
-        <Show when={monitor.running()}>
-          <ctx.ui.Loader size="small" />
-        </Show>
-        {monitor.unread() > 0 ? `Automations (${monitor.unread()})` : "Automations"}
-      </ctx.ui.Button>
-    ),
+    render: (input) => {
+      const label = () => monitor.unread() > 0 ? `Automations (${monitor.unread()})` : "Automations"
+      const launch = () => open(undefined, input.session)
+      return (
+        <ctx.ui.Tooltip value={label()} placement="bottom">
+          <Show
+            when={monitor.running() || monitor.unread() > 0}
+            fallback={<ctx.ui.IconButton icon="clock" label={label()} size="small" variant="ghost-muted" onClick={launch} />}
+          >
+            <ctx.ui.Button size="small" variant="ghost-muted" icon={monitor.running() ? undefined : "clock"} onClick={launch}>
+              <Show when={monitor.running()}>
+                <ctx.ui.Loader size="small" />
+              </Show>
+              <Show when={monitor.unread() > 0}>
+                <span aria-hidden="true" data-header-count="">{monitor.unread()}</span>
+              </Show>
+              <span style={{ position: "absolute", width: "1px", height: "1px", overflow: "hidden", "clip-path": "inset(50%)" }}>{label()}</span>
+            </ctx.ui.Button>
+          </Show>
+        </ctx.ui.Tooltip>
+      )
+    },
   })
 
   ctx.add(Slot, {
